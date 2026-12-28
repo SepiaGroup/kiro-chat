@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { resolve } from "path";
 import { RawDiagnostic } from "./diagnosticsContext";
 import { buildToolResponse, MAX_TOOL_ITEMS_PER_FILE, MAX_TOOL_PATHS, requestedPaths, ToolOptions } from "./diagnosticsTool";
 
@@ -12,7 +13,8 @@ const d = (file: string, line: number, message: string, extra: Partial<RawDiagno
   message,
   ...extra,
 });
-const lookupIn = (all: RawDiagnostic[]) => (file: string): RawDiagnostic[] => all.filter((x) => x.file === file);
+// Paths are compared resolved: on Windows "/w/a.cs" becomes "C:\\w\\a.cs", as it does inside buildToolResponse.
+const lookupIn = (all: RawDiagnostic[]) => (file: string): RawDiagnostic[] => all.filter((x) => resolve(x.file) === resolve(file));
 
 test("only a list of strings is read from what the model sent", () => {
   assert.deepEqual(requestedPaths({ paths: ["a.cs", 3, null, "b.cs"] }), ["a.cs", "b.cs"]);
