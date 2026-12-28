@@ -6,7 +6,8 @@ test("with the tool offered, the note names get_diagnostics and the build", () =
   const t = agentHintText(true);
   assert.match(t, /get_diagnostics/);
   assert.match(t, /run the project's build/);
-  assert.ok(t.length < 260, "stays short: it costs tokens once per chat");
+  assert.match(t, /first check .*get_diagnostics.* only then run the project's build/, "the check comes before the build");
+  assert.ok(t.length < 300, "stays short: it costs tokens once per chat");
 });
 
 test("without the tool, the note does not name it, but still asks for the build", () => {

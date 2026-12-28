@@ -401,7 +401,11 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   and warnings (the agent asked), never info or hints.
 - The agent does not build or call get_diagnostics after an edit unless told
   (verified: three runs, tool on and off, "I didn't build or run anything";
-  with one sentence added it called get_diagnostics, then ran the build). So
+  with one sentence added it called get_diagnostics, then ran the build).
+  Without the word "first" the order varied (one chat built, then checked).
+  With the note saying to check first and only then build, 5 of 5 runs did
+  (3 creating a project, 2 editing one). A check takes under a second, a build
+  longer, and a clean check is what justifies the build. So
   with diagnostics on, `AcpClient` adds a short `resource` item
   (`vscode-diagnostics-note`, `diagnosticsHint.ts`) to the first prompt of a
   chat, after the wait for the language server so a prompt cancelled there does

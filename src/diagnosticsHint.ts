@@ -13,7 +13,9 @@ export const HINT_URI = "vscode-diagnostics-note";
 export function agentHintText(toolOffered: boolean): string {
   return (
     "Kiro Chat note: the user shares VS Code diagnostics with you. After you change code, " +
-    (toolOffered ? "check the files you changed with the get_diagnostics tool, then run the project's build." : "run the project's build.")
+    (toolOffered
+      ? "first check the files you changed with the get_diagnostics tool (it is faster than a build), and only then run the project's build."
+      : "run the project's build.")
   );
 }
 
