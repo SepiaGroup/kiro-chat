@@ -4,7 +4,7 @@
 // the lookup and the source-line reader. Everything in `params` comes from the
 // model, so paths are checked and every size is capped.
 
-import { isAbsolute, resolve } from "path";
+import { resolve } from "path";
 import { oneLine, RawDiagnostic } from "./diagnosticsContext";
 import { inside, pathKey } from "./editorContext";
 
@@ -91,7 +91,8 @@ export function buildToolResponse(
       errors[oneLine(given.replace(CONTROL_CHARS_ALL, "?"), 80) || "(empty path)"] = "Not a usable path.";
       continue;
     }
-    const abs = isAbsolute(given) ? given : resolve(cwd, given);
+    // Always resolved: an absolute path comes back normalized (and with its drive on Windows), so two spellings of one file get one key.
+    const abs = resolve(cwd, given);
     if (!inside(cwd, abs)) {
       errors[given] = "Not inside the workspace folder, so it was not checked.";
       continue;
