@@ -246,6 +246,11 @@
           "default": true,
           "markdownDescription": "Send the line of code each diagnostic points to, so the agent can fix it without reading the file first. Turn off to send only the messages. Used only when `kiroChat.shareDiagnostics` is on."
         },
+        "kiroChat.diagnosticsAgentHint": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "With `kiroChat.shareDiagnostics` on, tell the agent once per chat (about 40 tokens) to check its changes with the `get_diagnostics` tool and then run the project's build. Without this note the agent does neither unless you ask. Turn off if your steering files already say it."
+        },
         "kiroChat.diagnosticsSources": {
           "type": "array",
           "items": {

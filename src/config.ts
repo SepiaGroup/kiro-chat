@@ -11,6 +11,7 @@ import {
   RawDiagnostic,
 } from "./diagnosticsContext";
 import { backgroundAnalysisAdvice } from "./diagnosticsAdvice";
+import { buildToolResponse } from "./diagnosticsTool";
 import { EditorSnapshot, inside, pickEditorContext } from "./editorContext";
 import { DIAGNOSTICS_SCOPES, DiagnosticsScope, ExtSettingChange, ExtSettings } from "./extSettings";
 import { EngineSetting, InteractionMode } from "./types";
@@ -28,6 +29,7 @@ export interface RawConfig {
   diagnosticsIncludeSource: boolean;
   diagnosticsScope: DiagnosticsScope;
   diagnosticsSources: string[];
+  diagnosticsAgentHint: boolean;
 }
 
 export function readConfig(): RawConfig {
@@ -44,6 +46,7 @@ export function readConfig(): RawConfig {
     diagnosticsIncludeWarnings: c.get<boolean>("diagnosticsIncludeWarnings", false),
     diagnosticsIncludeSource: c.get<boolean>("diagnosticsIncludeSource", true),
     diagnosticsScope: DIAGNOSTICS_SCOPES.find((s) => s === c.get<string>("diagnosticsScope", "workspace")) ?? "workspace",
+    diagnosticsAgentHint: c.get<boolean>("diagnosticsAgentHint", true),
     diagnosticsSources: c.get<unknown[]>("diagnosticsSources", []).filter((s): s is string => typeof s === "string"),
   };
 }
@@ -66,7 +69,7 @@ export async function writeExtSetting(change: ExtSettingChange): Promise<void> {
 
 export function diagnosticsSettings(): DiagnosticsSettings {
   const c = readConfig();
-  return { warnings: c.diagnosticsIncludeWarnings, includeSource: c.diagnosticsIncludeSource, sources: c.diagnosticsSources, scope: c.diagnosticsScope };
+  return { warnings: c.diagnosticsIncludeWarnings, includeSource: c.diagnosticsIncludeSource, sources: c.diagnosticsSources, scope: c.diagnosticsScope, agentHint: c.diagnosticsAgentHint };
 }
 
 let lastActiveFile: string | undefined;
@@ -166,6 +169,8 @@ function rawDiagnostic(file: string, d: vscode.Diagnostic): RawDiagnostic {
     file,
     line: d.range.start.line,
     character: d.range.start.character,
+    endLine: d.range.end.line,
+    endCharacter: d.range.end.character,
     severity: severityOf(d.severity),
     message: d.message,
     source: d.source,
@@ -195,7 +200,18 @@ function diagnosticsInput(cwd: string, edited: string[], scope: DiagnosticsScope
 export function diagnosticsSourceFor(cwd: string): DiagnosticsSource {
   return {
     enabled: () => readConfig().shareDiagnostics,
+    agentHint: () => readConfig().diagnosticsAgentHint,
     report: (edited) => buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader()),
+    forFiles: (paths) => {
+      const settings = diagnosticsSettings();
+      return buildToolResponse(
+        paths,
+        cwd,
+        { includeSource: settings.includeSource, sources: settings.sources },
+        (file) => vscode.languages.getDiagnostics(vscode.Uri.file(file)).map((d) => rawDiagnostic(file, d)),
+        sourceLineReader()
+      );
+    },
     onChange: (listener) => vscode.languages.onDidChangeDiagnostics(() => listener()),
   };
 }

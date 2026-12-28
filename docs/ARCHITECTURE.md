@@ -62,6 +62,8 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 ├─ editedFiles.ts    files the agent edited, from its tool events (pure)
 ├─ quietWait.ts      wait for change events to go quiet, with a floor, a ceiling and a "slow" callback (pure)
 ├─ extSettings.ts    the extension settings a chat may change (allow-list, validation) and the `/diagnostics` argument parser (pure)
+├─ diagnosticsTool.ts    the answer to the engine's get_diagnostics tool: path checks, per-file diagnostics, caps (pure)
+├─ diagnosticsHint.ts    the once-per-chat note that tells the agent to check its changes and build (pure)
 ├─ diagnosticsAdvice.ts  what to tell a C# user whose background analysis covers only open files (pure)
 ├─ fileMentions.ts   `@file:path` → <attached_file> text in the prompt
 ├─ eventMapper.ts    engine updates → normalized ChatEvent (types.ts)
@@ -378,8 +380,41 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   0.8 s) because Roslyn needs a moment. `cancel()` during that wait aborts it
   and the prompt is never sent (nothing reaches the engine, so no
   `session/cancel`). While it waits `running` is already true, so `steer()` is
-  refused with a message. The engine's own `get_diagnostics` client tool is not
-  used yet (plan: `docs/LSP-PLAN.md`).
+  refused with a message.
+- Client tool `get_diagnostics` (verified live, kiro-cli 2.24.1): `initialize`
+  with `clientCapabilities._meta.kiro.clientToolGetDiagnostics: true` makes the
+  engine offer the model a tool titled "Get Diagnostics" (tool call kind
+  `read`, `locations` the absolute path). The engine then sends the request
+  `_kiro/tool/get_diagnostics {sessionId, paths}`. `paths` are the model's own
+  strings: relative when the user wrote a relative name, absolute when the
+  model chose. The engine hands the model the JSON of the whole response, so an
+  extra field (`sourceLine`) arrives too and a JSON-RPC error reaches the model
+  as the tool's failure. The model correctly turned the 0-based `range` into a
+  1-based line. The capability is read once, at `initialize`: turning the
+  setting on in a running chat does not add the tool, but a window reload
+  (`session/load`, then `initialize` again) does. A restart (new session) also
+  does but ends the conversation.
+  `AcpClient.answerGetDiagnostics` answers after the same wait for the language
+  server as a prompt (a `cancel()` during it still cancels the turn and answers
+  the tool with an error), and `buildToolResponse` (pure) checks the paths:
+  inside the chat's folder, at most 20, no control characters. It returns errors
+  and warnings (the agent asked), never info or hints.
+- The agent does not build or call get_diagnostics after an edit unless told
+  (verified: three runs, tool on and off, "I didn't build or run anything";
+  with one sentence added it called get_diagnostics, then ran the build). So
+  with diagnostics on, `AcpClient` adds a short `resource` item
+  (`vscode-diagnostics-note`, `diagnosticsHint.ts`) to the first prompt of a
+  chat, after the wait for the language server so a prompt cancelled there does
+  not use it up. It names the tool only if the tool was offered at `initialize`.
+- The engine's edit tool is "Replace in File" with kind `edit` and the absolute
+  path in `locations`; that is what `EditedFiles` reads.
+- Other `_kiro/…` methods (static scan of the bundle, not verified live): the
+  engine sends `_kiro/fs/{read_file,write_file,read_directory,stat,delete}`,
+  `_kiro/search/{find_files,text_search}`, `_kiro/terminal/shell_type`,
+  `_kiro/code_references` and `_kiro/tools/content_chunk` to a client (for a
+  client that advertises the matching capabilities; ours advertises none, so
+  the engine uses its own). They would route the engine's file access through
+  VS Code, which this feature doesn't need.
 - Errors: a failing turn puts its text into the reply as an
   `agent_message_chunk` (`abortedWithError`) and `session/prompt` may reject.
   For `InsufficientModelCapacityError` and `HighLoadError` the engine also sends

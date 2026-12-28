@@ -2,7 +2,7 @@
 
 import * as vscode from "vscode";
 import { ChatViewProvider } from "./chatViewProvider";
-import { adviseBackgroundAnalysis, trackActiveEditor } from "./config";
+import { adviseBackgroundAnalysis, readConfig, trackActiveEditor } from "./config";
 import { RemoteController } from "./remote/remoteController";
 import { shortcutLabel } from "./shortcut";
 import { TerminalChat } from "./terminal/terminalChat";
@@ -20,6 +20,16 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("kiroChat.shareDiagnostics")) {
         adviseBackgroundAnalysis(context);
+        // The engine is told at start whether it may use the get_diagnostics tool, so a chat that
+        // is already open gets it after a reload (tabs and the side bar chat reopen their session).
+        if (readConfig().shareDiagnostics && provider.chats().length > 0) {
+          void vscode.window
+            .showInformationMessage(
+              "Diagnostics are on. New chats can use the get_diagnostics tool now. Chats that are already open get it after a window reload; chat tabs and the side bar chat reopen their session.",
+              "Reload Window"
+            )
+            .then((pick) => (pick ? vscode.commands.executeCommand("workbench.action.reloadWindow") : undefined));
+        }
       }
       if (e.affectsConfiguration("kiroChat")) {
         provider.pushExtSettings();

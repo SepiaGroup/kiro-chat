@@ -73,6 +73,15 @@ elsewhere (for example into the bottom panel) if you prefer.
   server; Esc during that wait cancels the prompt. `/diagnostics` shows what
   would be sent. Works in both chats.
 
+  The agent can also ask for the errors of the files it names while it works
+  (the **Get Diagnostics** tool card), for example right after an edit. Once
+  per chat it is told to do that and then run the project's build
+  (`kiroChat.diagnosticsAgentHint`, on by default); without that note it does
+  neither. The engine learns about the tool when the chat starts, so after
+  turning diagnostics on, chats that are already open need a window reload
+  (a prompt offers it; chat tabs and the side bar chat reopen their session).
+  New chats have the tool at once.
+
   These are the editor's diagnostics, not a build. The agent should still
   build after changing code.
 

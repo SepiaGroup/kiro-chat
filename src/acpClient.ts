@@ -3,6 +3,8 @@
 // stdout = JSON-RPC; stderr = logs. Node-only (child_process); no vscode import.
 
 import { DiagnosticsSource, NO_DIAGNOSTICS_TEXT } from "./diagnosticsContext";
+import { agentHintNotice, agentHintText, HINT_URI } from "./diagnosticsHint";
+import { requestedPaths } from "./diagnosticsTool";
 import { EditedFiles } from "./editedFiles";
 import { EditorSnapshot, editorContextNotice, editorContextText } from "./editorContext";
 import { waitForQuiet } from "./quietWait";
@@ -100,12 +102,18 @@ export class AcpClient extends EventEmitter {
   private lastDiagnostics?: string;
   /** The files the agent edited in this chat, from its tool events. */
   private readonly edited: EditedFiles;
+  /** The engine was told at start that this client answers get_diagnostics (the setting was on then). */
+  private toolOffered = false;
+  /** The note telling the agent to check its changes and build was sent in this chat. */
+  private hintSent = false;
   /** `session/load` is replaying old history: those tool calls are not new edits. */
   private replaying = false;
   /** The wait for the language server after the latest edit is done. */
   private settled = true;
   /** Set while a prompt waits for the language server; aborted by `cancel()`. */
   private waitAbort?: AbortController;
+  /** Waits of get_diagnostics calls that are answering; aborted by `cancel()`, which still cancels the turn. */
+  private readonly toolWaits = new Set<AbortController>();
   /** Messages sent while a reply runs that the agent has not read yet (engine message ids). */
   private queuedSteers = new Set<string>();
   private steerSeq = 0;
@@ -194,13 +202,16 @@ export class AcpClient extends EventEmitter {
     });
 
     // ACP initialize handshake.
+    this.toolOffered = this.opts.diagnostics?.enabled() === true;
     const initResult = await this.request("initialize", {
       protocolVersion: 1,
       clientCapabilities: {
         fs: { readTextFile: false, writeTextFile: false },
         // Tell the engine we can show its questions (`_kiro/userInput`);
-        // without this it asks in prose or skips them.
-        _meta: { kiro: { userInput: true } },
+        // without this it asks in prose or skips them. With diagnostics on,
+        // also that we answer its get_diagnostics tool (`_kiro/tool/get_diagnostics`);
+        // the engine only offers the tool to the model when this is set.
+        _meta: { kiro: { userInput: true, ...(this.toolOffered ? { clientToolGetDiagnostics: true } : {}) } },
       },
     });
     this.initialized = true;
@@ -324,6 +335,54 @@ export class AcpClient extends EventEmitter {
     this.emit("event", { kind: "notice", text: editorContextNotice(snap, this.opts.cwd) } as ChatEvent);
   }
 
+  /** The agent edited files a moment ago and the language server has not been waited for yet. */
+  private needsSettle(): boolean {
+    const sinceEdit = this.edited.sinceLastEdit();
+    return !this.settled && sinceEdit !== undefined && sinceEdit < EDIT_SETTLE_WINDOW_MS;
+  }
+
+  /** Wait for the language server after an edit (once per edit). False when `ctl` aborted the wait. */
+  private settle(source: DiagnosticsSource, ctl: AbortController): Promise<boolean> {
+    this.settled = true;
+    return waitForQuiet((cb) => source.onChange(cb), {
+      ...(this.opts.diagnosticsWaitMs ?? SETTLE_WAIT),
+      onSlow: () => this.emit("event", { kind: "notice", text: "Waiting for the language server's diagnostics…" } as ChatEvent),
+      signal: ctl.signal,
+    });
+  }
+
+  /**
+   * The engine's get_diagnostics tool: the agent asks for the errors in some
+   * files while it works. Answered from the editor, after the same short wait
+   * for the language server as a prompt gets. Failures go back as JSON-RPC
+   * errors, which the engine hands to the agent as the tool's failure text.
+   */
+  private async answerGetDiagnostics(id: RpcId, params: unknown): Promise<void> {
+    const source = this.opts.diagnostics;
+    if (!source?.enabled()) {
+      this.sendError(id, "Diagnostics are turned off in Kiro Chat (setting kiroChat.shareDiagnostics), so there is nothing to report. Run the build to find errors.");
+      return;
+    }
+    const ctl = new AbortController();
+    this.toolWaits.add(ctl);
+    try {
+      if (this.needsSettle() && !(await this.settle(source, ctl))) {
+        this.sendError(id, "Cancelled.");
+        return;
+      }
+      this.sendResponse(id, source.forFiles(requestedPaths(params)));
+    } catch (err) {
+      this.emit("log", `get_diagnostics failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.sendError(id, "Kiro Chat could not read the editor's diagnostics. Run the build to find errors.");
+    } finally {
+      this.toolWaits.delete(ctl);
+    }
+  }
+
+  private sendError(id: RpcId, message: string): void {
+    this.write({ jsonrpc: "2.0", id, error: { code: -32000, message } });
+  }
+
   /**
    * Live diagnostics as a context item, only when they differ from what the
    * model was last told. Waits a moment first if the agent just edited files.
@@ -338,23 +397,23 @@ export class AcpClient extends EventEmitter {
       this.lastDiagnostics = undefined; // turned off: when it is on again, tell the model afresh
       return true;
     }
-    const sinceEdit = this.edited.sinceLastEdit();
-    if (!this.settled && sinceEdit !== undefined && sinceEdit < EDIT_SETTLE_WINDOW_MS) {
-      this.settled = true;
+    if (this.needsSettle()) {
       const ctl = new AbortController();
       this.waitAbort = ctl;
       try {
-        const completed = await waitForQuiet((cb) => source.onChange(cb), {
-          ...(this.opts.diagnosticsWaitMs ?? SETTLE_WAIT),
-          onSlow: () => this.emit("event", { kind: "notice", text: "Waiting for the language server's diagnostics…" } as ChatEvent),
-          signal: ctl.signal,
-        });
-        if (!completed) {
+        if (!(await this.settle(source, ctl))) {
           return false;
         }
       } finally {
         this.waitAbort = undefined;
       }
+    }
+    // Once per chat: without it the agent neither checks its changes nor builds. After the wait, so a
+    // prompt cancelled there (never sent) doesn't use it up.
+    if (!this.hintSent && source.agentHint()) {
+      this.hintSent = true;
+      prompt.push({ type: "resource", resource: { uri: HINT_URI, mimeType: "text/plain", text: agentHintText(this.toolOffered) } });
+      this.emit("event", { kind: "notice", text: agentHintNotice(this.toolOffered) } as ChatEvent);
     }
     const report = source.report(this.edited.list());
     let text = report.text;
@@ -589,6 +648,8 @@ export class AcpClient extends EventEmitter {
       this.waitAbort.abort();
       return;
     }
+    // An answer to get_diagnostics is waiting for it: stop that too, and cancel the turn below.
+    this.toolWaits.forEach((ctl) => ctl.abort());
     this.dropQuestions(true);
     if (this.sessionId) {
       this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
@@ -721,6 +782,10 @@ export class AcpClient extends EventEmitter {
       this.emit("event", { kind: "approvalRequest", request, requestId: id } as ChatEvent);
       // The caller answers via respondToApproval(id, optionId).
       this.emit("permissionRequest", id, params);
+      return;
+    }
+    if (method === "_kiro/tool/get_diagnostics") {
+      void this.answerGetDiagnostics(id, params);
       return;
     }
     if (method === "_kiro/userInput") {

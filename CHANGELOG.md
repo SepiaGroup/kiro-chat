@@ -7,6 +7,8 @@
 - The ⚙ Settings panel has a Diagnostics group (on, whole folder or open files, warnings, source lines) and a **More settings…** button that opens the Kiro Chat settings. A remote device doesn't see it.
 - New command `/diagnostics` (chat tabs and terminal chats): show the settings and what the next prompt would carry, or change them (`on`, `off`, `warnings on|off`, `source on|off`, `scope workspace|open`). A remote device can't run it. It isn't a kiro-cli command.
 - With diagnostics on and the C# extension analyzing only open files, a notice says to set `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` and `compilerDiagnosticsScope` to `fullSolution`, so errors in closed files the agent edited are reported.
+- The agent can ask for diagnostics itself: with `kiroChat.shareDiagnostics` on, the engine offers it a Get Diagnostics tool that Kiro Chat answers from VS Code (errors and warnings of the files it names, with their source lines). It is useful in the middle of a long reply, after the agent edits a file. The engine is told at the start of a chat, so a chat that is already open gets the tool after a window reload (a prompt offers to reload when you turn the setting on).
+- With diagnostics on, the agent is told once per chat (about 40 tokens) to check its changes with Get Diagnostics and then run the project's build, because without it the agent does neither after an edit (checked with the engine). `kiroChat.diagnosticsAgentHint` turns the note off; `/diagnostics` shows it.
 
 ## 0.1.0 (2026-11-17)
 

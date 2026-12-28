@@ -6,6 +6,7 @@
 
 import { relative } from "path";
 import { inside } from "./editorContext";
+import type { ToolResponse } from "./diagnosticsTool";
 import type { DiagnosticsScope } from "./extSettings";
 
 export type DiagnosticSeverity = "error" | "warning" | "info" | "hint";
@@ -16,6 +17,9 @@ export interface RawDiagnostic {
   /** 0-based, as VS Code reports it. */
   line: number;
   character: number;
+  /** Where the range ends (0-based); only the get_diagnostics tool needs it. */
+  endLine?: number;
+  endCharacter?: number;
   severity: DiagnosticSeverity;
   message: string;
   source?: string;
@@ -29,6 +33,8 @@ export interface DiagnosticsSettings {
   sources: string[];
   /** `workspace`: every file in the chat's folder. `open`: only the files open in the editor. */
   scope: DiagnosticsScope;
+  /** Tell the agent once per chat to check its changes and build (see diagnosticsHint.ts). */
+  agentHint: boolean;
 }
 
 export interface DiagnosticsInput {
@@ -62,8 +68,12 @@ export interface DiagnosticsReport {
 export interface DiagnosticsSource {
   /** The setting is on. Read at each prompt, so a change applies at once. */
   enabled(): boolean;
+  /** The setting that lets the client tell the agent, once per chat, to check its changes and build. */
+  agentHint(): boolean;
   /** The report for the files open now and `edited` (absolute paths). */
   report(edited: string[]): DiagnosticsReport;
+  /** The answer to the engine's get_diagnostics tool for these paths (as the agent wrote them). */
+  forFiles(paths: string[]): ToolResponse;
   /** Called when the editor's diagnostics change; used to wait for a language server to finish. */
   onChange(listener: () => void): { dispose(): void };
 }
@@ -242,6 +252,6 @@ export function describeSettings(enabled: boolean, s: DiagnosticsSettings): stri
   const onOff = (b: boolean): string => (b ? "on" : "off");
   return [
     `Diagnostics for the agent: ${onOff(enabled)}`,
-    `  scope: ${s.scope === "open" ? "open files only" : "whole folder"}   warnings: ${onOff(s.warnings)}   source lines: ${onOff(s.includeSource)}   sources: ${s.sources.length ? s.sources.join(", ") : "all"}`,
+    `  scope: ${s.scope === "open" ? "open files only" : "whole folder"}   warnings: ${onOff(s.warnings)}   source lines: ${onOff(s.includeSource)}   sources: ${s.sources.length ? s.sources.join(", ") : "all"}   agent note: ${onOff(s.agentHint)}`,
   ];
 }

@@ -199,6 +199,10 @@ Needs a folder with a C# project (C# Dev Kit or the C# extension) and a delibera
 - [ ] `/diagnostics` in a chat tab and in a terminal chat shows the settings and the block the next prompt would carry (or "Nothing to send now"). `/diagnostics on`, `off`, `warnings on|off`, `source on|off` change the settings; `/diagnostics nonsense` shows the usage line. From a phone it says it isn't available.
 - [ ] In a terminal chat everything above works without a Settings panel (use `/diagnostics`).
 - [ ] Restricted Mode (Don't Trust): a workspace that sets `kiroChat.shareDiagnostics: true` is ignored.
+- [ ] Agent note: with diagnostics on, the first prompt of a new chat shows "Told the agent to check its changes with get_diagnostics and then build." once, not on later prompts. With `kiroChat.diagnosticsAgentHint` off it doesn't appear. `/diagnostics` shows "agent note: on" and the text.
+- [ ] Get Diagnostics tool: in a new chat with diagnostics on, ask the agent to add a method to a C# file. After its edit it calls **Get Diagnostics** (a tool card), then builds. Break the code on purpose: the tool card's output lists the error with its range and source line and the agent fixes it.
+- [ ] Turn diagnostics on while a chat tab is open: a message offers **Reload Window**. Without reloading, the chat's first prompt says to reload for the tool and the agent has no Get Diagnostics. After the reload the same chat (same conversation) has the tool.
+- [ ] Press Esc while the agent waits for Get Diagnostics right after an edit: the turn is cancelled, no hang.
 
 ### Commands (Command Palette)
 - [ ] **Restart Engine** and the Restart button ask first; Cancel does nothing.

@@ -11,7 +11,7 @@ import {
   RawDiagnostic,
 } from "./diagnosticsContext";
 
-const S: DiagnosticsSettings = { warnings: false, includeSource: true, sources: [], scope: "workspace" };
+const S: DiagnosticsSettings = { warnings: false, includeSource: true, sources: [], scope: "workspace", agentHint: true };
 const d = (file: string, line: number, message: string, extra: Partial<RawDiagnostic> = {}): RawDiagnostic => ({
   file,
   line,
@@ -194,9 +194,9 @@ test("the size cap keeps at least one entry", () => {
 });
 
 test("settings are described for /diagnostics", () => {
-  assert.deepEqual(describeSettings(true, { warnings: false, includeSource: true, sources: ["csharp"], scope: "open" }), [
+  assert.deepEqual(describeSettings(true, { warnings: false, includeSource: true, sources: ["csharp"], scope: "open", agentHint: false }), [
     "Diagnostics for the agent: on",
-    "  scope: open files only   warnings: off   source lines: on   sources: csharp",
+    "  scope: open files only   warnings: off   source lines: on   sources: csharp   agent note: off",
   ]);
   assert.match(describeSettings(true, S)[1], /scope: whole folder/);
   assert.match(describeSettings(false, S)[1], /sources: all/);
