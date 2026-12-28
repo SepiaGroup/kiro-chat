@@ -33,8 +33,13 @@ Commands follow kiro-cli: `/help`, `/clear`, `/new`, `/chat new|save|load`,
 `/reply`, `/paste`, `/spawn`, `/context`, `/knowledge`, `/model`, `/effort`,
 `/agent` (incl. `create`/`edit`), `/plan`, `/prompts`, `/tools`, `/autopilot`,
 `/mcp`, `/hooks`, `/code`, `/config`, `/set`, `/usage`, `/stats`, `/changelog`,
-`/settings`, `/theme`, `/restart`, `/login`, `/remote`, `/cls`, `/quit`.
+`/settings`, `/diagnostics`, `/theme`, `/restart`, `/login`, `/remote`, `/cls`, `/quit`.
 
+- `/diagnostics` is not a kiro-cli command; it belongs to this extension. It
+  shows the diagnostics settings and what the next prompt would carry, and
+  `/diagnostics on|off`, `warnings on|off`, `source on|off` and
+  `scope workspace|open` change them.
+  A terminal chat has no Settings panel, so this is where to switch them.
 - `/guide`, `/goal` and `/voice` aren't available (the engine or this machine
   can't support them) and say so.
 - `/rewind` undoes the agent's file changes after that point, so it asks first.

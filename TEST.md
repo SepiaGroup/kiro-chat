@@ -184,6 +184,21 @@ Needs two VS Code windows on different folders, each with a chat tab, and a pair
 - [ ] Turn it on, open two files, click into the chat tab and ask "which file is active and which are open?". A line "Sent editor context: active …, 2 open files." appears and the answer names them. Ask again unchanged: no new line. Switch file and ask: a new line.
 - [ ] The same in a terminal chat. Files outside the chat's folder are never listed.
 
+### Diagnostics
+Needs a folder with a C# project (C# Dev Kit or the C# extension) and a deliberate error, for example `var y = x + 1;` with `x` undefined.
+- [ ] With `kiroChat.shareDiagnostics` off (default), ask "what errors does VS Code show?" in a chat tab: no diagnostics reach the agent and no "Sent diagnostics" line appears.
+- [ ] Turn **Send diagnostics** on in the ⚙ Settings panel (the VS Code Settings page shows it on too). With the broken file open, ask "fix the error". A line "Sent diagnostics: 1 error in 1 file." appears and the agent names the error, the line and the code without reading the file first. Ask again unchanged: no new line.
+- [ ] Fix the error and ask something: one line "No diagnostics now in the open or edited files." Ask again: nothing. Closing the broken file gives the same line (its error is no longer in scope), so the agent is told it is not a build.
+- [ ] Warnings: a file with a warning is not reported. Turn **Include warnings** on: it is. Turn **Include source lines** off: the agent gets messages and positions only (check with `/diagnostics`).
+- [ ] With `kiroChat.diagnosticsScope` at `workspace` (default), everything the Problems panel lists inside the folder is reported, also for files that are closed: ask the agent to rename `Greeter.Greet` to `SayHello` in `diag-demo/Greeter.cs` without touching `Program.cs`, then run `/diagnostics`: the `Program.cs` error (CS0117) is listed, and `Greeter.cs (edited by you)` comes first if it has errors. With the C# scopes at `openFiles`, closed files are missing and a notice offers to open the settings; **Open settings** opens them and **Don't show again** stops it.
+- [ ] Set **Diagnostics of** to **Open files only** (or `/diagnostics scope open`): closed files drop out of `/diagnostics`, and the setting and the VS Code Settings page agree.
+- [ ] Right after the agent edits a file, send a prompt: it may wait for the language server (up to 2.5 s); if the wait is long the chat says "Waiting for the language server's diagnostics…". Press Esc during the wait: the turn ends as cancelled and the prompt is not sent (the agent never replies to it).
+- [ ] Errors in `bin/`, `obj/` and `*.g.cs` files, and in files outside the chat's folder, are never reported, in either scope.
+- [ ] The Settings panel's checkboxes follow a change made on the VS Code Settings page, and back. **More settings…** opens the Kiro Chat settings. In a browser on a phone the Diagnostics group is not shown.
+- [ ] `/diagnostics` in a chat tab and in a terminal chat shows the settings and the block the next prompt would carry (or "Nothing to send now"). `/diagnostics on`, `off`, `warnings on|off`, `source on|off` change the settings; `/diagnostics nonsense` shows the usage line. From a phone it says it isn't available.
+- [ ] In a terminal chat everything above works without a Settings panel (use `/diagnostics`).
+- [ ] Restricted Mode (Don't Trust): a workspace that sets `kiroChat.shareDiagnostics: true` is ignored.
+
 ### Commands (Command Palette)
 - [ ] **Restart Engine** and the Restart button ask first; Cancel does nothing.
 - [ ] **New Session** asks first, then clears the chat with a new session.

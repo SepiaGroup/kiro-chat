@@ -1064,7 +1064,8 @@ html, body {
   align-items: baseline;
 }
 
-.settings-remote button {
+.settings-remote button,
+.settings-ext button {
   padding: 4px 10px;
   font: inherit;
   border: 1px solid var(--vscode-button-border, transparent);

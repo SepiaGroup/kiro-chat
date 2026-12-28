@@ -15,7 +15,8 @@ export interface EditorSnapshot {
   open: string[];
 }
 
-function inside(cwd: string, file: string): boolean {
+/** Whether `file` is an absolute path strictly inside the folder `cwd`. */
+export function inside(cwd: string, file: string): boolean {
   if (!isAbsolute(file)) {
     return false;
   }

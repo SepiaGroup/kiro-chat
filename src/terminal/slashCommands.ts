@@ -131,6 +131,18 @@ export const COMMANDS: CommandSpec[] = [
   { name: "stats", desc: "Show request IDs and timings of recent turns" },
   { name: "changelog", args: "[all|version]", desc: "Show Kiro CLI release notes" },
   { name: "settings", desc: "Open the extension's settings" },
+  {
+    name: "diagnostics",
+    desc: "Send VS Code's errors to the agent, and show what would be sent",
+    subs: [
+      { name: "show", desc: "Show the settings and what the next prompt would carry" },
+      { name: "on", desc: "Send diagnostics with your prompts" },
+      { name: "off", desc: "Stop sending diagnostics" },
+      { name: "warnings", args: "<on|off>", desc: "Also send warnings" },
+      { name: "source", args: "<on|off>", desc: "Send the source line of each diagnostic" },
+      { name: "scope", args: "<workspace|open>", desc: "Send the whole folder's diagnostics, or only the open files'" },
+    ],
+  },
   { name: "theme", desc: "Pick a color theme (VS Code's)" },
 
   // Terminal

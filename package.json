@@ -20,12 +20,14 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode, workspace values for kiroChat.autopilot, kiroChat.defaultEngine, kiroChat.interactionMode and kiroChat.shareEditorContext are ignored. kiroChat.kiroCliPath is never read from workspace settings.",
+      "description": "In Restricted Mode, workspace values for kiroChat.autopilot, kiroChat.defaultEngine, kiroChat.interactionMode, kiroChat.shareEditorContext, kiroChat.shareDiagnostics and kiroChat.diagnosticsIncludeSource are ignored. kiroChat.kiroCliPath is never read from workspace settings.",
       "restrictedConfigurations": [
         "kiroChat.autopilot",
         "kiroChat.defaultEngine",
         "kiroChat.interactionMode",
-        "kiroChat.shareEditorContext"
+        "kiroChat.shareEditorContext",
+        "kiroChat.shareDiagnostics",
+        "kiroChat.diagnosticsIncludeSource"
       ]
     }
   },
@@ -215,6 +217,42 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Tell the agent which files are open in the editor and which one is active (paths only, files inside the chat's folder only). Off by default."
+        },
+        "kiroChat.shareDiagnostics": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Send the errors VS Code shows (for example from the C# extension) to the agent with your prompt, only when there are some. They cover files open in the editor and files the agent edited, inside the chat's folder. Off by default. For closed files in C#, set `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` and `dotnet.backgroundAnalysis.compilerDiagnosticsScope` to `fullSolution`."
+        },
+        "kiroChat.diagnosticsScope": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "open"
+          ],
+          "enumDescriptions": [
+            "Every file in the chat's folder, like the Problems panel. Files the agent edited come first, then open files. Catches files the agent broke without opening them.",
+            "Only files open in the editor."
+          ],
+          "default": "workspace",
+          "markdownDescription": "Which files' diagnostics are sent when `kiroChat.shareDiagnostics` is on. For closed C# files, set `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` and `dotnet.backgroundAnalysis.compilerDiagnosticsScope` to `fullSolution`."
+        },
+        "kiroChat.diagnosticsIncludeWarnings": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Also send warnings. Errors are always sent when `kiroChat.shareDiagnostics` is on."
+        },
+        "kiroChat.diagnosticsIncludeSource": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Send the line of code each diagnostic points to, so the agent can fix it without reading the file first. Turn off to send only the messages. Used only when `kiroChat.shareDiagnostics` is on."
+        },
+        "kiroChat.diagnosticsSources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Only send diagnostics from these sources, for example `csharp`. Empty (default) sends all."
         },
         "kiroChat.enterToSend": {
           "type": "boolean",

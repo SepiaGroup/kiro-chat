@@ -4,7 +4,8 @@
 import * as vscode from "vscode";
 import { AcpClient } from "./acpClient";
 import { OneShotRunner } from "./oneShotRunner";
-import { editorContextFor, readConfig } from "./config";
+import { diagnosticsSourceFor, editorContextFor, extSettings, readConfig, writeExtSetting } from "./config";
+import { validateExtSetting } from "./extSettings";
 import {
   checkAuth,
   listModels,
@@ -367,6 +368,11 @@ export class ChatSession implements RemoteChat {
     }
   }
 
+  /** Tell the desktop page the extension's settings (its Settings checkboxes). Not recorded: remote pages never see it. */
+  pushExtSettings(): void {
+    this.targets.postToDesktop({ type: "extSettings", settings: extSettings() });
+  }
+
   // --- RemoteChat: what remote access needs from a chat ---
 
   /** A reply is running (shown in the chat list on a remote device). */
@@ -426,10 +432,25 @@ export class ChatSession implements RemoteChat {
         }
         return;
       }
+      case "setExtSetting": {
+        // The extension's own settings: the desktop page only (remotePolicy refuses it for a device).
+        const change = origin.kind === "desktop" ? validateExtSetting(msg.key, msg.value) : undefined;
+        if (change) {
+          await writeExtSetting(change).catch((e) => this.log(`[settings] ${change.key} not saved: ${errorMessage(e)}`));
+        }
+        this.pushExtSettings(); // also puts the checkbox back if the change was refused or failed
+        return;
+      }
+      case "openExtSettings":
+        if (origin.kind === "desktop") {
+          await vscode.commands.executeCommand("workbench.action.openSettings", "kiroChat");
+        }
+        return;
       case "ready":
         this.targets.markReady(source);
         if (origin.kind === "desktop") {
           this.pushRemoteState();
+          this.pushExtSettings();
           this.pushTitleState();
         }
         if (this.pendingUiMessage && this.targets.kindOf(source) === "desktop") {
@@ -796,6 +817,7 @@ export class ChatSession implements RemoteChat {
           cwd,
           trustAllTools: cfg.autopilot,
           editorContext: editorContextFor(cwd),
+          diagnostics: diagnosticsSourceFor(cwd),
         });
         this.wireClient(client);
         try {

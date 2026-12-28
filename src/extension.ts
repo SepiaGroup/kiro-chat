@@ -2,7 +2,7 @@
 
 import * as vscode from "vscode";
 import { ChatViewProvider } from "./chatViewProvider";
-import { trackActiveEditor } from "./config";
+import { adviseBackgroundAnalysis, trackActiveEditor } from "./config";
 import { RemoteController } from "./remote/remoteController";
 import { shortcutLabel } from "./shortcut";
 import { TerminalChat } from "./terminal/terminalChat";
@@ -14,6 +14,18 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Kiro Chat", { log: true });
   context.subscriptions.push(output);
   trackActiveEditor(context);
+  // Diagnostics for closed files need the C# extension to analyze the whole solution; say so once.
+  adviseBackgroundAnalysis(context);
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("kiroChat.shareDiagnostics")) {
+        adviseBackgroundAnalysis(context);
+      }
+      if (e.affectsConfiguration("kiroChat")) {
+        provider.pushExtSettings();
+      }
+    })
+  );
 
   const provider = new ChatViewProvider(context, output);
   context.subscriptions.push(

@@ -71,6 +71,12 @@ slash commands use v3-only ACP methods.
 - Logged in (`kiro-cli login`). The chat checks at startup and offers a login
   button if you aren't.
 - VS Code 1.98 or later.
+- For sending editor errors to the agent (optional, `kiroChat.shareDiagnostics`):
+  an extension that reports them to VS Code, for example the C# extension or
+  C# Dev Kit. For errors in files you haven't opened, set
+  `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` and
+  `dotnet.backgroundAnalysis.compilerDiagnosticsScope` to `fullSolution`;
+  Kiro Chat tells you once if they aren't. See [Chat tabs](docs/guide/chat-tabs.md).
 - For remote access only: [Tailscale](https://tailscale.com), free for personal
   use, installed and logged in on this computer and on the phone, in the same
   tailnet, with HTTPS Certificates turned on. See
@@ -81,7 +87,10 @@ slash commands use v3-only ACP methods.
 Your prompts, attached images and the files the agent reads are sent to Kiro
 by kiro-cli, as when you use kiro-cli directly. Kiro's own content-collection
 setting is in ⚙ Settings. This extension adds no telemetry and makes no
-network requests of its own.
+network requests of its own. With `kiroChat.shareDiagnostics` on (off by
+default) the error messages, and by default the line of code each points to,
+are sent with your prompt; `kiroChat.diagnosticsIncludeSource` turns the code
+lines off.
 
 ## Contributing
 

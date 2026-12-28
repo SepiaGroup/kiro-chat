@@ -113,6 +113,29 @@ ${opts.headExtra ?? ""}${manifest}${styles}
     <select id="sel-content"></select>
   </div>
   <div class="settings-note settings-desktop">Whether your content may be used for service improvement.</div>
+  <div class="settings-row settings-ext">
+    <label for="chk-diag">Send diagnostics</label>
+    <input type="checkbox" id="chk-diag" />
+  </div>
+  <div class="settings-note settings-ext">Sends the errors VS Code shows, for open files and files the agent edited, with your prompt when there are some.</div>
+  <div class="settings-row settings-ext">
+    <label for="sel-diag-scope">Diagnostics of</label>
+    <select id="sel-diag-scope">
+      <option value="workspace">The whole folder</option>
+      <option value="open">Open files only</option>
+    </select>
+  </div>
+  <div class="settings-row settings-ext">
+    <label for="chk-diag-warn">Include warnings</label>
+    <input type="checkbox" id="chk-diag-warn" />
+  </div>
+  <div class="settings-row settings-ext">
+    <label for="chk-diag-src">Include source lines</label>
+    <input type="checkbox" id="chk-diag-src" />
+  </div>
+  <div class="settings-row settings-ext">
+    <button id="btn-ext-settings" type="button">More settings…</button>
+  </div>
   <div class="settings-row settings-remote">
     <label for="chk-remote">Remote access</label>
     <input type="checkbox" id="chk-remote" />

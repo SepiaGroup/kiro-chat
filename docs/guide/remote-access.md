@@ -63,7 +63,7 @@ this.** To keep a device from answering approvals at all, take `approve` out of
 Deny only".
 
 What would act on the Mac itself is left out, and the command says so:
-logging in, `/remote`, `/copy`, `/settings`, `/theme`, `/transcript`,
+logging in, `/remote`, `/copy`, `/settings`, `/diagnostics`, `/theme`, `/transcript`,
 `/chat save`, `/agent create` and `/agent edit` (they open an editor, a
 terminal or a file there), and `/context add` and `/knowledge add|update`
 (they read a path on the Mac). `/set` changes only the Settings panel's
