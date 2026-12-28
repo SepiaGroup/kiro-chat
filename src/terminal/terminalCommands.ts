@@ -725,7 +725,7 @@ export class TerminalCommands {
       const says =
         cmd.key === "diagnosticsScope"
           ? `Diagnostics cover ${now === "open" ? "the open files only" : "the whole folder"}.`
-          : `${{ shareDiagnostics: "Diagnostics for the agent are", diagnosticsIncludeWarnings: "Warnings are", diagnosticsIncludeSource: "Source lines are" }[cmd.key]} ${now ? "on" : "off"}.`;
+          : `${({ shareDiagnostics: "Diagnostics for the agent are", diagnosticsIncludeWarnings: "Warnings are", diagnosticsIncludeSource: "Source lines are" } as Record<string, string>)[cmd.key] ?? cmd.key} ${now ? "on" : "off"}.`;
       this.host.print(style.gray(says));
       if (now !== cmd.value) {
         this.host.print(style.yellow("This workspace sets it differently, so your change doesn't apply here. See /settings."));

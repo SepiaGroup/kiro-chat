@@ -2,7 +2,7 @@
 // /diagnostics), and the check of what a webview posts. Pure. An allow-list:
 // a key that is not here can't be written, whatever the page sends.
 
-export const BOOLEAN_KEYS = ["shareDiagnostics", "diagnosticsIncludeWarnings", "diagnosticsIncludeSource"] as const;
+export const BOOLEAN_KEYS = ["shareDiagnostics", "diagnosticsIncludeWarnings", "diagnosticsIncludeSource", "semanticRename"] as const;
 export type BooleanKey = (typeof BOOLEAN_KEYS)[number];
 
 /** Which files' diagnostics are sent: every file in the chat's folder, or only the files open in the editor. */

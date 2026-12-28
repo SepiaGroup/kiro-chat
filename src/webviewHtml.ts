@@ -134,6 +134,11 @@ ${opts.headExtra ?? ""}${manifest}${styles}
     <input type="checkbox" id="chk-diag-src" />
   </div>
   <div class="settings-row settings-ext">
+    <label for="chk-rename">Rename symbols</label>
+    <input type="checkbox" id="chk-rename" />
+  </div>
+  <div class="settings-note settings-ext">Lets the agent rename a symbol through the language server. In Supervised mode you are asked first. New chats get it at once; open ones after a window reload.</div>
+  <div class="settings-row settings-ext">
     <button id="btn-ext-settings" type="button">More settings…</button>
   </div>
   <div class="settings-row settings-remote">

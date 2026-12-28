@@ -81,6 +81,22 @@ elsewhere (for example into the bottom panel) if you prefer.
   turning diagnostics on, chats that are already open need a window reload
   (a prompt offers it; chat tabs and the side bar chat reopen their session).
   New chats have the tool at once.
+- **Renaming a symbol (optional).** With `kiroChat.semanticRename` on (or
+  **Rename symbols** in ⚙ Settings), the agent can rename a method, class or
+  variable through the language server, which changes every reference in one
+  step. In Supervised mode a card first says what would change ("Rename Greet
+  to SayHello, 3 files, 5 edits" and the files); nothing is changed until you
+  press Allow. The card is an ordinary approval: it shows in a chat tab, in a
+  terminal chat and on a paired phone (which needs the `approve` permission),
+  and Esc or Deny leaves everything as it was. In Autopilot there is no card.
+  After Allow the files are changed and saved, and the engine's usual
+  **Review changes** card follows; Deny there puts the files back. A rename is
+  refused, with the reason given to the agent, when a file it would change has
+  unsaved changes in VS Code, is outside the folder or is build output, or when
+  it would touch more than 50 files or 500 places. The tool needs a language
+  server that supports renaming (for C#, the C# extension once it has loaded
+  the project). Like Get Diagnostics, it is offered when a chat starts, so a chat
+  that is already open needs a window reload after you turn the setting on.
 
   These are the editor's diagnostics, not a build. The agent should still
   build after changing code.
@@ -139,8 +155,8 @@ changes** and **Deny with reason…**:
 
 ![The Settings panel](../images/settings.png)
 
-The panel also has a **Diagnostics** group: Send diagnostics, Include
-warnings and Include source lines. They change the `kiroChat.*` settings
+The panel also has a **Diagnostics** group (Send diagnostics, Include
+warnings and Include source lines) and a **Rename symbols** checkbox. They change the `kiroChat.*` settings
 (not just this chat), and **More settings…** opens all of them in VS Code.
 A remote device doesn't see this group. **Diagnostics of** chooses the whole
 folder (default) or only the open files.

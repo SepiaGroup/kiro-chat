@@ -20,14 +20,15 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode, workspace values for kiroChat.autopilot, kiroChat.defaultEngine, kiroChat.interactionMode, kiroChat.shareEditorContext, kiroChat.shareDiagnostics and kiroChat.diagnosticsIncludeSource are ignored. kiroChat.kiroCliPath is never read from workspace settings.",
+      "description": "In Restricted Mode, workspace values for kiroChat.autopilot, kiroChat.defaultEngine, kiroChat.interactionMode, kiroChat.shareEditorContext, kiroChat.shareDiagnostics, kiroChat.diagnosticsIncludeSource and kiroChat.semanticRename are ignored. kiroChat.kiroCliPath is never read from workspace settings.",
       "restrictedConfigurations": [
         "kiroChat.autopilot",
         "kiroChat.defaultEngine",
         "kiroChat.interactionMode",
         "kiroChat.shareEditorContext",
         "kiroChat.shareDiagnostics",
-        "kiroChat.diagnosticsIncludeSource"
+        "kiroChat.diagnosticsIncludeSource",
+        "kiroChat.semanticRename"
       ]
     }
   },
@@ -250,6 +251,11 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "With `kiroChat.shareDiagnostics` on, tell the agent once per chat (about 60 tokens) to check its changes with the `get_diagnostics` tool and then run the project's build. Without this note the agent does neither unless you ask. Turn off if your steering files already say it."
+        },
+        "kiroChat.semanticRename": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Let the agent rename a symbol through the language server (for C#, Roslyn), which updates every reference in one step. The agent's Semantic Rename tool changes and saves the files at once, so in Supervised mode Kiro Chat first shows an Allow or Deny card in the chat (also on a paired phone); in Autopilot it just goes ahead. The engine's \"Review changes\" card follows and Deny there puts the files back. Files with unsaved changes, files outside the folder, and renames of more than 50 files or 500 places are refused. The engine is told when a chat starts, so a chat that is already open needs a window reload after you turn this on."
         },
         "kiroChat.diagnosticsSources": {
           "type": "array",

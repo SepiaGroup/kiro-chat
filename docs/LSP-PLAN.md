@@ -221,9 +221,13 @@ middle of a long turn, which part 1 cannot do.
   offered. The capability is read at `initialize`, so a chat that is already
   open gets the tool after a window reload; a message offers it when the
   setting is turned on.
-- Part 2b (decided: yes): `semantic_rename`, answered with VS Code's rename
-  provider. It changes files, so it needs its own probe of how the engine's
-  Supervised approval flow treats it, and care with unsaved editor buffers.
+- Part 2b (built, `feat/semantic-rename`): `semantic_rename`, answered with VS Code's rename
+  provider. Result of the probe: the engine asks nothing before this tool in
+  Supervised mode and reviews afterwards (Reject restores from copies the client
+  supplies), so Kiro Chat shows its own Allow/Deny card first, in the chat, which
+  works on every screen including a phone; see "Engine facts" in `ARCHITECTURE.md`.
+  It changes files, so it needed its own probe of how the engine's Supervised
+  approval flow treats it, and care with unsaved editor buffers.
   `smart_relocate` is skipped: VS Code's import updating on a file move does
   not cover C#.
 - Other `_kiro/…` methods: checked by scanning the bundle (see Engine facts in

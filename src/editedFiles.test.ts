@@ -65,3 +65,13 @@ test("the same file in another case counts once on Windows-style keys (the drive
   f.note(call({ toolKind: "edit", paths: ["/w/src/a.cs"] }));
   assert.equal(f.list().length, 1);
 });
+
+test("files changed outside a tool event are added by path, only inside the folder", () => {
+  let now = 100;
+  const f = new EditedFiles("/w", () => now);
+  assert.equal(f.add(["/w/a.cs", "b.cs", "/etc/hosts", ""]), true);
+  assert.deepEqual(f.list(), [resolve("/w/a.cs"), resolve("/w/b.cs")]);
+  now = 400;
+  assert.equal(f.sinceLastEdit(), 300);
+  assert.equal(f.add(["/etc/hosts"]), false);
+});

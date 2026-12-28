@@ -1,6 +1,8 @@
 // VS Code configuration and editor state. Imports vscode (extension-host only).
 
 import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import * as vscode from "vscode";
 import {
   buildDiagnosticsReport,
@@ -14,6 +16,7 @@ import { backgroundAnalysisAdvice } from "./diagnosticsAdvice";
 import { buildToolResponse } from "./diagnosticsTool";
 import { EditorSnapshot, inside, insideReal, pathKey, pickEditorContext } from "./editorContext";
 import { DIAGNOSTICS_SCOPES, DiagnosticsScope, ExtSettingChange, ExtSettings } from "./extSettings";
+import { ChangedFile, findSymbol, RenamePlan, RenameRequest, RenameSource } from "./renameTool";
 import { EngineSetting, InteractionMode } from "./types";
 
 export interface RawConfig {
@@ -30,6 +33,7 @@ export interface RawConfig {
   diagnosticsScope: DiagnosticsScope;
   diagnosticsSources: string[];
   diagnosticsAgentHint: boolean;
+  semanticRename: boolean;
 }
 
 export function readConfig(): RawConfig {
@@ -47,6 +51,7 @@ export function readConfig(): RawConfig {
     diagnosticsIncludeSource: c.get<boolean>("diagnosticsIncludeSource", true),
     diagnosticsScope: DIAGNOSTICS_SCOPES.find((s) => s === c.get<string>("diagnosticsScope", "workspace")) ?? "workspace",
     diagnosticsAgentHint: c.get<boolean>("diagnosticsAgentHint", true),
+    semanticRename: c.get<boolean>("semanticRename", false),
     diagnosticsSources: c.get<unknown[]>("diagnosticsSources", []).filter((s): s is string => typeof s === "string"),
   };
 }
@@ -59,6 +64,7 @@ export function extSettings(): ExtSettings {
     diagnosticsIncludeWarnings: c.diagnosticsIncludeWarnings,
     diagnosticsIncludeSource: c.diagnosticsIncludeSource,
     diagnosticsScope: c.diagnosticsScope,
+    semanticRename: c.semanticRename,
   };
 }
 
@@ -259,4 +265,121 @@ export function adviseBackgroundAnalysis(context: vscode.ExtensionContext): void
       void context.globalState.update(HIDE_ADVICE_KEY, true);
     }
   });
+}
+
+// --- semantic rename ---
+
+/** Where the copies of renamed files go (the engine reads them to put the files back if the user rejects the review). */
+const RENAME_COPIES = path.join(os.tmpdir(), "kiro-chat-rename");
+
+/** Copies from earlier runs that nobody removed (a window that crashed): remove the ones over a day old. */
+export function cleanStaleRenameCopies(): void {
+  try {
+    for (const name of fs.readdirSync(RENAME_COPIES)) {
+      const dir = path.join(RENAME_COPIES, name);
+      if (Date.now() - fs.statSync(dir).mtimeMs > 24 * 3600 * 1000) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  } catch {
+    // Nothing there yet, or already gone.
+  }
+}
+
+/** Renaming through VS Code's rename provider (the language server, for example Roslyn), for a chat in `cwd`. */
+export function renameSourceFor(cwd: string): RenameSource {
+  const made: string[] = [];
+  return {
+    enabled: () => readConfig().semanticRename,
+
+    plan: async (req: RenameRequest): Promise<RenamePlan | { error: string }> => {
+      let doc: vscode.TextDocument;
+      try {
+        doc = await vscode.workspace.openTextDocument(vscode.Uri.file(req.file));
+      } catch {
+        return { error: `Could not open ${req.relPath}.` };
+      }
+      if (doc.isDirty) {
+        return { error: `${req.relPath} has unsaved changes in VS Code. Save or revert it, then ask again. Nothing was changed.` };
+      }
+      const at = findSymbol((n) => (n < doc.lineCount ? doc.lineAt(n).text : undefined), req.line, req.character, req.oldName);
+      if (!at) {
+        return { error: `Could not find "${req.oldName}" near line ${req.line + 1} of ${req.relPath}. Check the position and the name.` };
+      }
+      let edit: vscode.WorkspaceEdit | undefined;
+      try {
+        edit = await vscode.commands.executeCommand<vscode.WorkspaceEdit | undefined>(
+          "vscode.executeDocumentRenameProvider",
+          vscode.Uri.file(req.file),
+          new vscode.Position(at.line, at.character),
+          req.newName
+        );
+      } catch (err) {
+        return { error: `The language server can't rename this: ${err instanceof Error ? err.message : String(err)}` };
+      }
+      if (!edit) {
+        return { error: "No language server can rename this symbol. For C#, check that the C# extension has finished loading the project." };
+      }
+      const entries = edit.entries();
+      if (entries.some(([uri]) => uri.scheme !== "file")) {
+        return { error: "This rename would change something that is not a file on disk, so it was not done." };
+      }
+      const files = entries.map(([uri, edits]) => ({ file: uri.fsPath, edits: edits.length }));
+      const before = new Map<string, string>();
+      for (const f of files) {
+        if (!insideReal(cwd, f.file, fs.realpathSync)) {
+          return { error: `This rename would also change ${path.relative(cwd, f.file) || f.file}, outside the workspace folder. Nothing was changed.` };
+        }
+        const other = await vscode.workspace.openTextDocument(vscode.Uri.file(f.file));
+        if (other.isDirty) {
+          return { error: `${path.relative(cwd, f.file)} has unsaved changes in VS Code. Save or revert it, then ask again. Nothing was changed.` };
+        }
+        before.set(f.file, other.getText());
+      }
+      return { files, token: { edit, before } };
+    },
+
+    apply: async (plan: RenamePlan, req: RenameRequest): Promise<{ files: ChangedFile[]; warning?: string } | { error: string }> => {
+      const { edit, before } = plan.token as { edit: vscode.WorkspaceEdit; before: Map<string, string> };
+      // The card may have waited a while: the files must be as they were when the rename was worked out.
+      for (const [file, text] of before) {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+        if (doc.isDirty || doc.getText() !== text) {
+          return { error: `${path.relative(cwd, file)} changed while waiting. Nothing was changed. Ask for the rename again.` };
+        }
+      }
+      // A copy of each file as it is on disk: the engine puts it back if the user rejects the review.
+      fs.mkdirSync(RENAME_COPIES, { recursive: true });
+      const dir = fs.mkdtempSync(path.join(RENAME_COPIES, "r-"));
+      made.push(dir);
+      const changed: ChangedFile[] = [];
+      let n = 0;
+      for (const f of plan.files) {
+        const copy = path.join(dir, `${n++}-${path.basename(f.file)}`);
+        fs.copyFileSync(f.file, copy);
+        changed.push({ ...f, copy });
+      }
+      if (!(await vscode.workspace.applyEdit(edit))) {
+        return { error: `VS Code could not apply the rename of ${req.oldName}. Nothing was changed.` };
+      }
+      // Saved, so the files on disk are the renamed ones and the engine's undo (it writes the copies back) meets clean documents.
+      const unsaved: string[] = [];
+      for (const f of changed) {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(f.file));
+        if (doc.isDirty && !(await doc.save())) {
+          unsaved.push(path.relative(cwd, f.file));
+        }
+      }
+      return {
+        files: changed,
+        ...(unsaved.length ? { warning: `VS Code could not save ${unsaved.join(", ")}: the rename is in the editor but not on disk. Save it or undo it.` } : {}),
+      };
+    },
+
+    release: () => {
+      for (const dir of made.splice(0)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  };
 }
