@@ -102,6 +102,33 @@ test("a file the agent did not edit and nobody opened is reported: the one its e
   assert.doesNotMatch(r.text ?? "", /Program\.cs \(edited by you\)/);
 });
 
+test("a file that no longer exists is not reported, as when the language server has not caught up with a delete", () => {
+  const diagnostics = [d("/w/gone.cs", 0, "Could not find file", { code: "IDE1100" }), d("/w/here.cs", 0, "real")];
+  const asked: string[] = [];
+  const r = buildDiagnosticsReport(
+    {
+      diagnostics: [...diagnostics, d("/w/gone.cs", 5, "another")],
+      open: [],
+      edited: [],
+      exists: (f) => {
+        asked.push(f);
+        return f !== "/w/gone.cs";
+      },
+    },
+    S,
+    "/w"
+  );
+  assert.equal(r.files, 1);
+  assert.doesNotMatch(r.text ?? "", /gone\.cs|IDE1100/);
+  assert.match(r.text ?? "", /here\.cs/);
+  assert.deepEqual(asked, ["/w/gone.cs", "/w/here.cs"]); // each file is checked once, however many problems it has
+});
+
+test("without an existence check every file is reported", () => {
+  const r = buildDiagnosticsReport({ diagnostics: [d("/w/a.cs", 0, "x")], open: [], edited: [] }, S, "/w");
+  assert.equal(r.files, 1);
+});
+
 test("the open scope reports only open files, even ones the agent edited and closed", () => {
   const diagnostics = [d("/w/open.cs", 0, "a"), d("/w/edited.cs", 0, "b"), d("/w/closed.cs", 0, "c")];
   const r = buildDiagnosticsReport({ diagnostics, open: ["/w/open.cs"], edited: ["/w/edited.cs"] }, { ...S, scope: "open" }, "/w");

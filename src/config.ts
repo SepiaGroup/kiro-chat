@@ -147,6 +147,19 @@ function sourceLineReader(): (file: string, line: number) => string | undefined 
   };
 }
 
+/** Whether a file is still there. A file that is open but unsaved counts: it is not on disk yet. */
+function fileExists(file: string): boolean {
+  if (vscode.workspace.textDocuments.some((d) => d.uri.scheme === "file" && d.uri.fsPath === file)) {
+    return true;
+  }
+  try {
+    fs.statSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** One of VS Code's diagnostics as a plain record. */
 function rawDiagnostic(file: string, d: vscode.Diagnostic): RawDiagnostic {
   return {
@@ -175,7 +188,7 @@ function diagnosticsInput(cwd: string, edited: string[], scope: DiagnosticsScope
       : [...new Set(open)]
           .filter((f) => inside(cwd, f))
           .flatMap((file) => vscode.languages.getDiagnostics(vscode.Uri.file(file)).map((d) => rawDiagnostic(file, d)));
-  return { diagnostics, open, edited };
+  return { diagnostics, open, edited, exists: fileExists };
 }
 
 /** What a chat in `cwd` tells the engine about the editor's diagnostics. */

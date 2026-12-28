@@ -38,6 +38,12 @@ export interface DiagnosticsInput {
   open: string[];
   /** Absolute paths of the files the agent edited in this chat. */
   edited: string[];
+  /**
+   * Whether a file is still there. A language server can go on reporting for a
+   * file that was deleted (it has not caught up), and the agent can't act on that.
+   * Leave out to report every file.
+   */
+  exists?: (file: string) => boolean;
 }
 
 export interface DiagnosticsReport {
@@ -108,11 +114,20 @@ interface Entry {
 function pick(input: DiagnosticsInput, settings: DiagnosticsSettings, cwd: string): RawDiagnostic[] {
   const open = new Set(input.open);
   const sources = settings.sources.map((s) => s.toLowerCase());
+  const there = new Map<string, boolean>();
+  const exists = (file: string): boolean => {
+    let found = there.get(file);
+    if (found === undefined) {
+      found = input.exists ? input.exists(file) : true;
+      there.set(file, found);
+    }
+    return found;
+  };
   return input.diagnostics.filter((d) => {
     if (settings.scope === "open" && !open.has(d.file)) {
       return false;
     }
-    if (!inside(cwd, d.file) || isGeneratedPath(d.file)) {
+    if (!inside(cwd, d.file) || isGeneratedPath(d.file) || !exists(d.file)) {
       return false;
     }
     if (d.severity !== "error" && !(settings.warnings && d.severity === "warning")) {
