@@ -2,10 +2,10 @@
 // Spawns `kiro-cli acp` and speaks JSON-RPC 2.0 over stdio (newline-delimited).
 // stdout = JSON-RPC; stderr = logs. Node-only (child_process); no vscode import.
 
-import { DiagnosticsSource, NO_DIAGNOSTICS_TEXT } from "./diagnosticsContext";
+import { DiagnosticsSource, isGeneratedPath, NO_DIAGNOSTICS_TEXT, NOT_FINAL_TEXT, STILL_ANALYZING } from "./diagnosticsContext";
 import { EditedFiles } from "./editedFiles";
-import { EditorSnapshot, editorContextNotice, editorContextText } from "./editorContext";
-import { waitForQuiet } from "./quietWait";
+import { EditorSnapshot, editorContextNotice, editorContextText, inside } from "./editorContext";
+import { waitForQuiet, WaitResult } from "./quietWait";
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import { EventEmitter } from "events";
 import { JsonLineParser, lineSplitter } from "./jsonLineParser";
@@ -324,6 +324,38 @@ export class AcpClient extends EventEmitter {
     this.emit("event", { kind: "notice", text: editorContextNotice(snap, this.opts.cwd) } as ChatEvent);
   }
 
+  /** The agent edited files a moment ago and the language server has not been waited for yet. */
+  private needsSettle(): boolean {
+    const sinceEdit = this.edited.sinceLastEdit();
+    return !this.settled && sinceEdit !== undefined && sinceEdit < EDIT_SETTLE_WINDOW_MS;
+  }
+
+  /**
+   * Wait for the language server after an edit (once per edit). Only changes to
+   * files in the chat's folder count: a noisy server elsewhere must not keep the
+   * wait going. If `ctl` aborts it, the next prompt waits again.
+   */
+  private async settle(source: DiagnosticsSource, ctl: AbortController): Promise<WaitResult> {
+    this.settled = true;
+    const result = await waitForQuiet(
+      (cb) =>
+        source.onChange((files) => {
+          if (files.some((f) => inside(this.opts.cwd, f) && !isGeneratedPath(f))) {
+            cb();
+          }
+        }),
+      {
+        ...(this.opts.diagnosticsWaitMs ?? SETTLE_WAIT),
+        onSlow: () => this.emit("event", { kind: "notice", text: "Waiting for the language server's diagnostics…" } as ChatEvent),
+        signal: ctl.signal,
+      }
+    );
+    if (result === "aborted") {
+      this.settled = false;
+    }
+    return result;
+  }
+
   /**
    * Live diagnostics as a context item, only when they differ from what the
    * model was last told. Waits a moment first if the agent just edited files.
@@ -338,20 +370,16 @@ export class AcpClient extends EventEmitter {
       this.lastDiagnostics = undefined; // turned off: when it is on again, tell the model afresh
       return true;
     }
-    const sinceEdit = this.edited.sinceLastEdit();
-    if (!this.settled && sinceEdit !== undefined && sinceEdit < EDIT_SETTLE_WINDOW_MS) {
-      this.settled = true;
+    let incomplete = false;
+    if (this.needsSettle()) {
       const ctl = new AbortController();
       this.waitAbort = ctl;
       try {
-        const completed = await waitForQuiet((cb) => source.onChange(cb), {
-          ...(this.opts.diagnosticsWaitMs ?? SETTLE_WAIT),
-          onSlow: () => this.emit("event", { kind: "notice", text: "Waiting for the language server's diagnostics…" } as ChatEvent),
-          signal: ctl.signal,
-        });
-        if (!completed) {
+        const result = await this.settle(source, ctl);
+        if (result === "aborted") {
           return false;
         }
+        incomplete = result === "timeout";
       } finally {
         this.waitAbort = undefined;
       }
@@ -363,6 +391,13 @@ export class AcpClient extends EventEmitter {
       if (!this.lastDiagnostics) {
         return true; // nothing now and nothing reported before
       }
+      if (incomplete) {
+        // The language server may not have caught up: don't say the earlier errors are fixed. Keep
+        // `lastDiagnostics`, so "none now" still goes out once it is true.
+        prompt.push({ type: "resource", resource: { uri: "vscode-diagnostics", mimeType: "text/plain", text: NOT_FINAL_TEXT } });
+        this.emit("event", { kind: "notice", text: "No diagnostics yet: the language server was still analyzing." } as ChatEvent);
+        return true;
+      }
       text = NO_DIAGNOSTICS_TEXT;
       notice = "No diagnostics now.";
     }
@@ -370,9 +405,12 @@ export class AcpClient extends EventEmitter {
       return true;
     }
     this.lastDiagnostics = report.text;
-    prompt.push({ type: "resource", resource: { uri: "vscode-diagnostics", mimeType: "text/plain", text } });
+    prompt.push({
+      type: "resource",
+      resource: { uri: "vscode-diagnostics", mimeType: "text/plain", text: incomplete && report.text ? `${text}\n${STILL_ANALYZING}` : text },
+    });
     if (notice) {
-      this.emit("event", { kind: "notice", text: notice } as ChatEvent);
+      this.emit("event", { kind: "notice", text: incomplete ? `${notice} The language server was still analyzing.` : notice } as ChatEvent);
     }
     return true;
   }

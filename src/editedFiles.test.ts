@@ -58,3 +58,10 @@ test("the oldest files are dropped past the cap", () => {
   assert.equal(f.list().length, MAX_EDITED);
   assert.equal(f.list()[0], resolve("/w/f5.cs"));
 });
+
+test("the same file in another case counts once on Windows-style keys (the drive letter VS Code lowercases)", () => {
+  const f = new EditedFiles("/w");
+  f.note(call({ toolKind: "edit", paths: ["/w/src/a.cs"] }));
+  f.note(call({ toolKind: "edit", paths: ["/w/src/a.cs"] }));
+  assert.equal(f.list().length, 1);
+});

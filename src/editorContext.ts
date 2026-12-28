@@ -5,7 +5,7 @@
 // context item (the engine's own `_kiro/workspace/*` requests are only used
 // for `#[[currentlyOpenFiles:…]]` mentions in agent prompts, never for a chat).
 
-import { isAbsolute, relative } from "path";
+import { isAbsolute, posix, relative, win32 } from "path";
 
 /** Most open files reported; the engine only needs a hint, not every tab. */
 export const MAX_OPEN_FILES = 50;
@@ -13,6 +13,15 @@ export const MAX_OPEN_FILES = 50;
 export interface EditorSnapshot {
   active?: string;
   open: string[];
+}
+
+/**
+ * A key for comparing paths that name the same file. VS Code's `fsPath` lowercases
+ * the drive letter on Windows while `path.resolve` keeps it, and Windows paths
+ * ignore case anyway, so on win32 the key is normalized and lowercased.
+ */
+export function pathKey(file: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? win32.normalize(file).toLowerCase() : posix.normalize(file);
 }
 
 /** Whether `file` is an absolute path strictly inside the folder `cwd`. */

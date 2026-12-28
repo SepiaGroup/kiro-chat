@@ -11,7 +11,7 @@ import {
   RawDiagnostic,
 } from "./diagnosticsContext";
 import { backgroundAnalysisAdvice } from "./diagnosticsAdvice";
-import { EditorSnapshot, inside, pickEditorContext } from "./editorContext";
+import { EditorSnapshot, inside, pathKey, pickEditorContext } from "./editorContext";
 import { DIAGNOSTICS_SCOPES, DiagnosticsScope, ExtSettingChange, ExtSettings } from "./extSettings";
 import { EngineSetting, InteractionMode } from "./types";
 
@@ -61,7 +61,11 @@ export function extSettings(): ExtSettings {
 
 /** Write one of those settings to the user's settings (the caller has checked the key and value). */
 export async function writeExtSetting(change: ExtSettingChange): Promise<void> {
-  await vscode.workspace.getConfiguration("kiroChat").update(change.key, change.value, vscode.ConfigurationTarget.Global);
+  const config = vscode.workspace.getConfiguration("kiroChat");
+  // Where the value lives now: a workspace value would win over a user value and the change would not show.
+  const target =
+    config.inspect(change.key)?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+  await config.update(change.key, change.value, target);
 }
 
 export function diagnosticsSettings(): DiagnosticsSettings {
@@ -123,7 +127,7 @@ const MAX_SOURCE_FILE_BYTES = 1_000_000;
 function sourceLineReader(): (file: string, line: number) => string | undefined {
   const files = new Map<string, (line: number) => string | undefined>();
   const open = (file: string): ((line: number) => string | undefined) => {
-    const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "file" && d.uri.fsPath === file);
+    const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "file" && pathKey(d.uri.fsPath) === pathKey(file));
     if (doc) {
       return (n) => (n >= 0 && n < doc.lineCount ? doc.lineAt(n).text : undefined);
     }
@@ -147,9 +151,14 @@ function sourceLineReader(): (file: string, line: number) => string | undefined 
   };
 }
 
+/** Errors and warnings only. Roslyn publishes many info and hint diagnostics (unused usings, style) that are never sent, so drop them before anything is built from them. */
+function reportable(list: readonly vscode.Diagnostic[]): vscode.Diagnostic[] {
+  return list.filter((d) => d.severity === vscode.DiagnosticSeverity.Error || d.severity === vscode.DiagnosticSeverity.Warning);
+}
+
 /** Whether a file is still there. A file that is open but unsaved counts: it is not on disk yet. */
 function fileExists(file: string): boolean {
-  if (vscode.workspace.textDocuments.some((d) => d.uri.scheme === "file" && d.uri.fsPath === file)) {
+  if (vscode.workspace.textDocuments.some((d) => d.uri.scheme === "file" && pathKey(d.uri.fsPath) === pathKey(file))) {
     return true;
   }
   try {
@@ -184,10 +193,10 @@ function diagnosticsInput(cwd: string, edited: string[], scope: DiagnosticsScope
     scope === "workspace"
       ? vscode.languages
           .getDiagnostics()
-          .flatMap(([uri, list]) => (uri.scheme === "file" && inside(cwd, uri.fsPath) ? list.map((d) => rawDiagnostic(uri.fsPath, d)) : []))
+          .flatMap(([uri, list]) => (uri.scheme === "file" && inside(cwd, uri.fsPath) ? reportable(list).map((d) => rawDiagnostic(uri.fsPath, d)) : []))
       : [...new Set(open)]
           .filter((f) => inside(cwd, f))
-          .flatMap((file) => vscode.languages.getDiagnostics(vscode.Uri.file(file)).map((d) => rawDiagnostic(file, d)));
+          .flatMap((file) => reportable(vscode.languages.getDiagnostics(vscode.Uri.file(file))).map((d) => rawDiagnostic(file, d)));
   return { diagnostics, open, edited, exists: fileExists };
 }
 
@@ -196,7 +205,7 @@ export function diagnosticsSourceFor(cwd: string): DiagnosticsSource {
   return {
     enabled: () => readConfig().shareDiagnostics,
     report: (edited) => buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader()),
-    onChange: (listener) => vscode.languages.onDidChangeDiagnostics(() => listener()),
+    onChange: (listener) => vscode.languages.onDidChangeDiagnostics((e) => listener(e.uris.filter((u) => u.scheme === "file").map((u) => u.fsPath))),
   };
 }
 
