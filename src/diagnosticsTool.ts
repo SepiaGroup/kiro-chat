@@ -5,13 +5,15 @@
 // model, so paths are checked and every size is capped.
 
 import { isAbsolute, resolve } from "path";
-import { RawDiagnostic } from "./diagnosticsContext";
-import { inside } from "./editorContext";
+import { oneLine, RawDiagnostic } from "./diagnosticsContext";
+import { inside, pathKey } from "./editorContext";
 
 /** Most files answered per call; the rest get an error entry saying so. */
 export const MAX_TOOL_PATHS = 20;
 /** Most diagnostics returned per file. */
 export const MAX_TOOL_ITEMS_PER_FILE = 30;
+/** Most diagnostics returned in one answer, however many files: it all goes into the model's context. */
+export const MAX_TOOL_ITEMS_TOTAL = 50;
 const MAX_PATH_LENGTH = 1000;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
@@ -57,11 +59,6 @@ export function requestedPaths(params: unknown): string[] {
   return Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
 }
 
-function oneLine(text: string, max: number): string {
-  const t = text.replace(/\s+/g, " ").trim();
-  return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t;
-}
-
 /**
  * The response for the requested paths (relative to `cwd`, or absolute inside
  * it). `lookup` gives VS Code's diagnostics for one absolute path.
@@ -80,6 +77,9 @@ export function buildToolResponse(
   let errorCount = 0;
   let warningCount = 0;
   let omitted = 0;
+  let budget = MAX_TOOL_ITEMS_TOTAL;
+  /** The files already answered: `pathKey` -> the spelling the answer is under. */
+  const answered = new Map<string, string>();
 
   for (const given of requested) {
     if (given in diagnostics || given in errors) {
@@ -91,21 +91,40 @@ export function buildToolResponse(
       errors[oneLine(given.replace(CONTROL_CHARS_ALL, "?"), 80) || "(empty path)"] = "Not a usable path.";
       continue;
     }
-    if (checked >= MAX_TOOL_PATHS) {
-      errors[given] = `Too many files in one call (at most ${MAX_TOOL_PATHS}). Ask again for this one.`;
-      continue;
-    }
     const abs = isAbsolute(given) ? given : resolve(cwd, given);
     if (!inside(cwd, abs)) {
       errors[given] = "Not inside the workspace folder, so it was not checked.";
       continue;
     }
+    // "src/a.cs" and "/abs/src/a.cs" are one file: answer it once, under both spellings, counting it once.
+    const first = answered.get(pathKey(abs));
+    if (first !== undefined) {
+      if (first in diagnostics) {
+        diagnostics[given] = diagnostics[first];
+      } else {
+        errors[given] = errors[first];
+      }
+      continue;
+    }
+    if (checked >= MAX_TOOL_PATHS) {
+      errors[given] = `Too many files in one call (at most ${MAX_TOOL_PATHS}). Ask again for this one.`;
+      continue;
+    }
+    answered.set(pathKey(abs), given);
     checked++;
     const list = lookup(abs)
       .filter((d) => d.severity === "error" || d.severity === "warning")
       .filter((d) => sources.length === 0 || (d.source !== undefined && sources.includes(d.source.toLowerCase())))
       .sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error") || a.line - b.line || a.character - b.character);
-    const kept = list.slice(0, MAX_TOOL_ITEMS_PER_FILE);
+    if (budget === 0 && list.length > 0) {
+      // An empty list would read as "no problems", so say why this file is missing.
+      errors[given] = `Not listed: an answer holds at most ${MAX_TOOL_ITEMS_TOTAL} problems in all. Ask for this file on its own.`;
+      omitted += list.length;
+      checked--;
+      continue;
+    }
+    const kept = list.slice(0, Math.min(MAX_TOOL_ITEMS_PER_FILE, budget));
+    budget -= kept.length;
     omitted += list.length - kept.length;
     diagnostics[given] = kept.map((d) => {
       if (d.severity === "error") {
@@ -132,7 +151,7 @@ export function buildToolResponse(
     "These are the editor's diagnostics, not a build. Lines and characters in range are 0-based.",
   ];
   if (omitted > 0) {
-    parts.push(`${omitted} more not shown (at most ${MAX_TOOL_ITEMS_PER_FILE} per file).`);
+    parts.push(`${omitted} more not shown (at most ${MAX_TOOL_ITEMS_PER_FILE} per file and ${MAX_TOOL_ITEMS_TOTAL} in all).`);
   }
   return { diagnostics: { ...diagnostics }, errors: { ...errors }, message: parts.join(" ") };
 }

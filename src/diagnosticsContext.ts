@@ -34,8 +34,6 @@ export interface DiagnosticsSettings {
   sources: string[];
   /** `workspace`: every file in the chat's folder. `open`: only the files open in the editor. */
   scope: DiagnosticsScope;
-  /** Tell the agent once per chat to check its changes and build (see diagnosticsHint.ts). */
-  agentHint: boolean;
 }
 
 export interface DiagnosticsInput {
@@ -270,10 +268,10 @@ export function buildDiagnosticsReport(
 }
 
 /** The settings as `/diagnostics` shows them. */
-export function describeSettings(enabled: boolean, s: DiagnosticsSettings): string[] {
+export function describeSettings(enabled: boolean, s: DiagnosticsSettings, agentHint: boolean): string[] {
   const onOff = (b: boolean): string => (b ? "on" : "off");
   return [
     `Diagnostics for the agent: ${onOff(enabled)}`,
-    `  scope: ${s.scope === "open" ? "open files only" : "whole folder"}   warnings: ${onOff(s.warnings)}   source lines: ${onOff(s.includeSource)}   sources: ${s.sources.length ? s.sources.join(", ") : "all"}   agent note: ${onOff(s.agentHint)}`,
+    `  scope: ${s.scope === "open" ? "open files only" : "whole folder"}   warnings: ${onOff(s.warnings)}   source lines: ${onOff(s.includeSource)}   sources: ${s.sources.length ? s.sources.join(", ") : "all"}   agent note: ${onOff(agentHint)}`,
   ];
 }

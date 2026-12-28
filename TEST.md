@@ -204,6 +204,8 @@ Needs a folder with a C# project (C# Dev Kit or the C# extension) and a delibera
 - [ ] Get Diagnostics tool: in a new chat with diagnostics on, ask the agent to add a method to a C# file. After its edit it calls **Get Diagnostics** (a tool card), then builds. Break the code on purpose: the tool card's output lists the error with its range and source line and the agent fixes it.
 - [ ] Turn diagnostics on while a chat tab is open: a message offers **Reload Window**. Without reloading, the chat's first prompt says to reload for the tool and the agent has no Get Diagnostics. After the reload the same chat (same conversation) has the tool.
 - [ ] Press Esc while the agent waits for Get Diagnostics right after an edit: the turn is cancelled, no hang.
+- [ ] A task that makes the agent call Get Diagnostics for more than one file at once (for example "rename a method used in three files"): every call answers after the wait, none with stale data. A file that is left out because an answer is limited to 50 problems says so, it is not shown as clean.
+- [ ] A symlink inside the folder that points to a file outside it: Get Diagnostics may list its problems, but never shows a line of code from the target.
 
 ### Commands (Command Palette)
 - [ ] **Restart Engine** and the Restart button ask first; Cancel does nothing.

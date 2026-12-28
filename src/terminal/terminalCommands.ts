@@ -8,7 +8,7 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { AcpClient } from "../acpClient";
-import { diagnosticsPreview, diagnosticsSettings, extSettings, writeExtSetting } from "../config";
+import { diagnosticsPreview, diagnosticsSettings, extSettings, readConfig, writeExtSetting } from "../config";
 import { describeSettings } from "../diagnosticsContext";
 import { agentHintText } from "../diagnosticsHint";
 import { DIAGNOSTICS_USAGE, parseDiagnosticsArg } from "../extSettings";
@@ -740,9 +740,10 @@ export class TerminalCommands {
       // The engine isn't running yet: no files were edited in this chat.
     }
     const settings = diagnosticsSettings();
-    const lines = describeSettings(enabled, settings);
+    const agentHint = readConfig().diagnosticsAgentHint;
+    const lines = describeSettings(enabled, settings, agentHint);
     const text = diagnosticsPreview(this.host.cwd(), edited);
-    this.host.print([style.bold(lines[0]), style.gray(lines[1]), "", ...(text ? [style.bold("The next prompt would carry:"), sanitize(text)] : [style.gray("Nothing to send now: no errors in the open files or the files the agent edited.")]), ...(enabled && settings.agentHint ? ["", style.gray("The agent is told once per chat: " + agentHintText(true))] : []), ...(enabled ? [] : ["", style.gray("It is off, so nothing is sent. Turn it on with /diagnostics on.")])].join("\n"));
+    this.host.print([style.bold(lines[0]), style.gray(lines[1]), "", ...(text ? [style.bold("The next prompt would carry:"), sanitize(text)] : [style.gray("Nothing to send now: no errors in the open files or the files the agent edited.")]), ...(enabled && agentHint ? ["", style.gray("The agent is told once per chat: " + agentHintText(true))] : []), ...(enabled ? [] : ["", style.gray("It is off, so nothing is sent. Turn it on with /diagnostics on.")])].join("\n"));
   }
 
   async theme(): Promise<void> {

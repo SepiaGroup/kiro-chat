@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "path";
 import { RawDiagnostic } from "./diagnosticsContext";
-import { buildToolResponse, MAX_TOOL_ITEMS_PER_FILE, MAX_TOOL_PATHS, requestedPaths, ToolOptions } from "./diagnosticsTool";
+import { buildToolResponse, MAX_TOOL_ITEMS_PER_FILE, MAX_TOOL_ITEMS_TOTAL, MAX_TOOL_PATHS, requestedPaths, ToolOptions } from "./diagnosticsTool";
 
 const OPTS: ToolOptions = { includeSource: true, sources: [] };
 const d = (file: string, line: number, message: string, extra: Partial<RawDiagnostic> = {}): RawDiagnostic => ({
@@ -128,7 +128,7 @@ test("a file with too many problems is cut and the message says how many were le
   const all = Array.from({ length: MAX_TOOL_ITEMS_PER_FILE + 7 }, (_, i) => d("/w/a.cs", i, `problem ${i}`));
   const r = buildToolResponse(["a.cs"], "/w", OPTS, lookupIn(all));
   assert.equal(r.diagnostics["a.cs"].length, MAX_TOOL_ITEMS_PER_FILE);
-  assert.match(r.message, /7 more not shown \(at most 30 per file\)/);
+  assert.match(r.message, /7 more not shown \(at most 30 per file and 50 in all\)/);
 });
 
 test("a long message is cut and kept on one line", () => {
@@ -137,4 +137,32 @@ test("a long message is cut and kept on one line", () => {
   assert.ok(m.length <= 300);
   assert.ok(m.endsWith("…"));
   assert.equal(m.includes("\n"), false);
+});
+
+test("one answer holds at most 50 problems in all; a file left out is named in errors, not shown as clean", () => {
+  const all = ["a", "b", "c"].flatMap((f) => Array.from({ length: MAX_TOOL_ITEMS_PER_FILE }, (_, i) => d(`/w/${f}.cs`, i, `problem ${i}`)));
+  const r = buildToolResponse(["a.cs", "b.cs", "c.cs"], "/w", OPTS, lookupIn(all));
+  assert.equal(r.diagnostics["a.cs"].length, 30);
+  assert.equal(r.diagnostics["b.cs"].length, MAX_TOOL_ITEMS_TOTAL - 30);
+  assert.equal("c.cs" in r.diagnostics, false, "an empty list would read as no problems");
+  assert.match(r.errors["c.cs"], /Not listed.*at most 50 problems in all/);
+  assert.match(r.message, /40 more not shown/);
+  assert.match(r.message, /50 errors, 0 warnings in 2 files/);
+});
+
+test("two spellings of one file are answered once, under both keys, and use one of the 20 slots", () => {
+  let looked = 0;
+  const all = [d("/w/src/a.cs", 3, "e")];
+  const r = buildToolResponse(["src/a.cs", "/w/src/a.cs", "./src/a.cs"], "/w", OPTS, (f) => {
+    looked++;
+    return lookupIn(all)(f);
+  });
+  assert.equal(looked, 1);
+  assert.deepEqual(Object.keys(r.diagnostics).sort(), ["./src/a.cs", "/w/src/a.cs", "src/a.cs"]);
+  assert.equal(r.diagnostics["/w/src/a.cs"].length, 1);
+  assert.match(r.message, /1 error, 0 warnings in 1 file\./);
+  const many = Array.from({ length: MAX_TOOL_PATHS }, (_, i) => `f${i}.cs`);
+  const r2 = buildToolResponse([...many, "./f0.cs"], "/w", OPTS, () => []);
+  assert.deepEqual(r2.errors, {}, "the repeat of f0 is not a 21st file");
+  assert.equal(Object.keys(r2.diagnostics).length, MAX_TOOL_PATHS + 1);
 });

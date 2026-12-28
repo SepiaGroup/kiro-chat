@@ -15,6 +15,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(output);
   trackActiveEditor(context);
   const provider = new ChatViewProvider(context, output);
+  let reloadAdvised = false;
 
   // Diagnostics for closed files need the C# extension to analyze the whole solution; say so once.
   adviseBackgroundAnalysis(context);
@@ -22,12 +23,14 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("kiroChat.shareDiagnostics")) {
         adviseBackgroundAnalysis(context);
-        // The engine is told at start whether it may use the get_diagnostics tool, so a chat that
-        // is already open gets it after a reload (tabs and the side bar chat reopen their session).
-        if (readConfig().shareDiagnostics && provider.chats().length > 0) {
+        // The engine is told at start whether it may use the get_diagnostics tool, so a chat that is
+        // already open gets it after a reload (tabs and the side bar chat reopen their session).
+        // Said once per window: toggling the setting again changes nothing about the open chats.
+        if (readConfig().shareDiagnostics && provider.chats().length > 0 && !reloadAdvised) {
+          reloadAdvised = true;
           void vscode.window
             .showInformationMessage(
-              "Diagnostics are on. New chats can use the get_diagnostics tool now. Chats that are already open get it after a window reload; chat tabs and the side bar chat reopen their session.",
+              "Diagnostics are on. New chats can use the get_diagnostics tool now. Chat tabs and the side bar chat that are already open get it after a window reload, which reopens their session. Terminal chats are not reopened by a reload: start a new one.",
               "Reload Window"
             )
             .then((pick) => (pick ? vscode.commands.executeCommand("workbench.action.reloadWindow") : undefined));

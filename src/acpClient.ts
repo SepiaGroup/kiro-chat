@@ -110,10 +110,13 @@ export class AcpClient extends EventEmitter {
   private replaying = false;
   /** The wait for the language server after the latest edit is done. */
   private settled = true;
-  /** Set while a prompt waits for the language server; aborted by `cancel()`. */
-  private waitAbort?: AbortController;
-  /** Waits of get_diagnostics calls that are answering; aborted by `cancel()`, which still cancels the turn. */
-  private readonly toolWaits = new Set<AbortController>();
+  /**
+   * The wait for the language server that is running now, shared by everyone who needs it: parallel
+   * get_diagnostics calls all wait for the same result instead of the later ones answering at once.
+   */
+  private settling?: { promise: Promise<WaitResult>; abort: AbortController };
+  /** A prompt (not yet sent) is waiting for the language server: `cancel()` then only stops the wait. */
+  private promptWaiting = false;
   /** Messages sent while a reply runs that the agent has not read yet (engine message ids). */
   private queuedSteers = new Set<string>();
   private steerSeq = 0;
@@ -342,13 +345,20 @@ export class AcpClient extends EventEmitter {
   }
 
   /**
-   * Wait for the language server after an edit (once per edit). Only changes to
-   * files in the chat's folder count: a noisy server elsewhere must not keep the
-   * wait going. If `ctl` aborts it, the next prompt waits again.
+   * The wait for the language server, when there is one to wait for: the one already running (shared), or a
+   * new one after an edit that was not waited for yet. Only changes to files in the chat's folder count: a
+   * noisy server elsewhere must not keep the wait going. If it is aborted, the next caller waits again.
    */
-  private async settle(source: DiagnosticsSource, ctl: AbortController): Promise<WaitResult> {
+  private pendingSettle(source: DiagnosticsSource): Promise<WaitResult> | undefined {
+    if (this.settling) {
+      return this.settling.promise;
+    }
+    if (!this.needsSettle()) {
+      return undefined;
+    }
     this.settled = true;
-    const result = await waitForQuiet(
+    const abort = new AbortController();
+    const promise = waitForQuiet(
       (cb) =>
         source.onChange((files) => {
           if (files.some((f) => inside(this.opts.cwd, f) && !isGeneratedPath(f))) {
@@ -358,13 +368,17 @@ export class AcpClient extends EventEmitter {
       {
         ...(this.opts.diagnosticsWaitMs ?? SETTLE_WAIT),
         onSlow: () => this.emit("event", { kind: "notice", text: "Waiting for the language server's diagnostics…" } as ChatEvent),
-        signal: ctl.signal,
+        signal: abort.signal,
       }
-    );
-    if (result === "aborted") {
-      this.settled = false;
-    }
-    return result;
+    ).then((result) => {
+      if (result === "aborted") {
+        this.settled = false;
+      }
+      this.settling = undefined;
+      return result;
+    });
+    this.settling = { promise, abort };
+    return promise;
   }
 
   /**
@@ -379,19 +393,19 @@ export class AcpClient extends EventEmitter {
       this.sendError(id, "Diagnostics are turned off in Kiro Chat (setting kiroChat.shareDiagnostics), so there is nothing to report. Run the build to find errors.");
       return;
     }
-    const ctl = new AbortController();
-    this.toolWaits.add(ctl);
     try {
-      if (this.needsSettle() && (await this.settle(source, ctl)) === "aborted") {
+      const waiting = this.pendingSettle(source);
+      const result = waiting ? await waiting : undefined;
+      if (result === "aborted") {
         this.sendError(id, "Cancelled.");
         return;
       }
-      this.sendResponse(id, source.forFiles(requestedPaths(params)));
+      const answer = source.forFiles(requestedPaths(params));
+      // A file with no problems must not look clean when the server was still working on it.
+      this.sendResponse(id, result === "timeout" ? { ...answer, message: `${answer.message} ${STILL_ANALYZING}` } : answer);
     } catch (err) {
       this.emit("log", `get_diagnostics failed: ${err instanceof Error ? err.message : String(err)}`);
       this.sendError(id, "Kiro Chat could not read the editor's diagnostics. Run the build to find errors.");
-    } finally {
-      this.toolWaits.delete(ctl);
     }
   }
 
@@ -414,17 +428,17 @@ export class AcpClient extends EventEmitter {
       return true;
     }
     let incomplete = false;
-    if (this.needsSettle()) {
-      const ctl = new AbortController();
-      this.waitAbort = ctl;
+    const waiting = this.pendingSettle(source);
+    if (waiting) {
+      this.promptWaiting = true;
       try {
-        const result = await this.settle(source, ctl);
+        const result = await waiting;
         if (result === "aborted") {
           return false;
         }
         incomplete = result === "timeout";
       } finally {
-        this.waitAbort = undefined;
+        this.promptWaiting = false;
       }
     }
     // Once per chat: without it the agent neither checks its changes nor builds. After the wait, so a
@@ -484,7 +498,7 @@ export class AcpClient extends EventEmitter {
     if (!this.running) {
       throw new Error("No reply is running, so there is nothing to steer.");
     }
-    if (this.waitAbort) {
+    if (this.promptWaiting) {
       throw new Error("The reply is about to start. Send that message again in a moment.");
     }
     const mentions = expandFileMentions(text, this.opts.cwd);
@@ -672,13 +686,13 @@ export class AcpClient extends EventEmitter {
    * v3: the pending session/prompt resolves with stopReason "cancelled".
    */
   cancel(): void {
-    // Still waiting for the language server: nothing was sent, so just stop the wait.
-    if (this.waitAbort) {
-      this.waitAbort.abort();
+    // A prompt is still waiting for the language server: nothing was sent, so just stop the wait.
+    if (this.promptWaiting) {
+      this.settling?.abort.abort();
       return;
     }
     // An answer to get_diagnostics is waiting for it: stop that too, and cancel the turn below.
-    this.toolWaits.forEach((ctl) => ctl.abort());
+    this.settling?.abort.abort();
     this.dropQuestions(true);
     if (this.sessionId) {
       this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });

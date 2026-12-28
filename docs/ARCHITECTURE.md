@@ -395,10 +395,16 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   (`session/load`, then `initialize` again) does. A restart (new session) also
   does but ends the conversation.
   `AcpClient.answerGetDiagnostics` answers after the same wait for the language
-  server as a prompt (a `cancel()` during it still cancels the turn and answers
-  the tool with an error), and `buildToolResponse` (pure) checks the paths:
-  inside the chat's folder, at most 20, no control characters. It returns errors
-  and warnings (the agent asked), never info or hints.
+  server as a prompt. That wait is one shared promise (`pendingSettle`): parallel
+  calls all wait for it, and a `cancel()` during it still cancels the turn and
+  answers the tool with an error; after a timeout the answer's `message` says
+  the list may be incomplete. `buildToolResponse` (pure) checks the paths:
+  inside the chat's folder, at most 20 files, no control characters, two
+  spellings of one file answered once. It returns errors and warnings (the agent
+  asked), never info or hints, at most 30 per file and 50 in all; a file left
+  out by the total cap goes in `errors` (an empty list would read as clean).
+  Source lines are read only for files whose real path (symlinks followed) is
+  inside the folder (`insideReal`).
 - The agent does not build or call get_diagnostics after an edit unless told
   (verified: three runs, tool on and off, "I didn't build or run anything";
   with one sentence added it called get_diagnostics, then ran the build).
@@ -410,6 +416,9 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   (`vscode-diagnostics-note`, `diagnosticsHint.ts`) to the first prompt of a
   chat, after the wait for the language server so a prompt cancelled there does
   not use it up. It names the tool only if the tool was offered at `initialize`.
+  It ends "…and only then run the project's build, if it has one" (about 60
+  tokens, estimated; 4 of 4 runs checked first, and in a project with no build
+  step the agent did not look for one).
 - The engine's edit tool is "Replace in File" with kind `edit` and the absolute
   path in `locations`; that is what `EditedFiles` reads.
 - Other `_kiro/…` methods (static scan of the bundle, not verified live): the

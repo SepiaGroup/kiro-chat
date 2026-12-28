@@ -33,6 +33,19 @@ export function inside(cwd: string, file: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
+/**
+ * Like `inside`, but after following symlinks: a link inside the folder that points
+ * outside it is not inside. False when either path can't be resolved. `realpath` is
+ * injected (`fs.realpathSync`) so this stays pure.
+ */
+export function insideReal(cwd: string, file: string, realpath: (p: string) => string): boolean {
+  try {
+    return inside(realpath(cwd), realpath(file));
+  } catch {
+    return false;
+  }
+}
+
 export function pickEditorContext(raw: EditorSnapshot, cwd: string): EditorSnapshot {
   const open = [...new Set(raw.open.filter((f) => inside(cwd, f)))].slice(0, MAX_OPEN_FILES);
   const active = raw.active && inside(cwd, raw.active) ? raw.active : undefined;

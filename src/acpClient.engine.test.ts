@@ -624,6 +624,58 @@ test("a get_diagnostics call right after an edit waits for the language server o
   }
 });
 
+// Two get_diagnostics calls at once, as a model may make them, right after an edit.
+const PARALLEL_ENGINE = `async (msg, send, ask) => {
+  (${BASIC})(msg, send, ask);
+  if (msg.method === "session/prompt") {
+    if (JSON.stringify(msg.params.prompt).includes("edit")) {
+      send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit", kind: "edit", locations: [{ path: "src/a.cs" }] } } });
+    }
+    const asked = Date.now();
+    const one = (n) => ask({ id: "p" + n, method: "_kiro/tool/get_diagnostics", params: { sessionId: "s1", paths: ["src/a.cs"] } })
+      .then((reply) => process.stderr.write("TOOL " + (Date.now() - asked) + " " + JSON.stringify(reply.result ?? { error: reply.error.message }) + "\\n"));
+    await Promise.all([one(1), one(2)]);
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+}`;
+
+test("two get_diagnostics calls at once after an edit both wait for the one wait, not only the first", async () => {
+  const cli = fakeEngine("tool-parallel", PARALLEL_ENGINE);
+  const { source } = diagSource();
+  const wait = { minMs: 300, quietMs: 50, maxMs: 600, slowAfterMs: 5000 };
+  const { c, logs } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    await eventually("both answers", () => logs.filter((l) => l.startsWith("TOOL ")).length === 2);
+    assert.ok(toolLine(logs, 0).ms >= 270, `first waited ${toolLine(logs, 0).ms} ms`);
+    assert.ok(toolLine(logs, 1).ms >= 270, `second waited ${toolLine(logs, 1).ms} ms`);
+    assert.deepEqual(toolLine(logs, 0).body, TOOL_ANSWER);
+    assert.deepEqual(toolLine(logs, 1).body, TOOL_ANSWER);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a get_diagnostics answer after a wait that ran out says the server was still analyzing", async () => {
+  const cli = fakeEngine("tool-timeout", TOOL_ENGINE);
+  const { source, state } = diagSource();
+  const wait = { minMs: 50, quietMs: 50, maxMs: 300, slowAfterMs: 5000 };
+  const { c, logs } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  const noise = setInterval(() => state.listeners.forEach((l) => l([join(cli, "src", "a.cs")])), 20);
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    await eventually("the answer", () => logs.some((l) => l.startsWith("TOOL ")));
+    const body = toolLine(logs).body as { message: string; diagnostics: unknown };
+    assert.match(body.message, /still analyzing.*may be incomplete/);
+    assert.deepEqual(body.diagnostics, TOOL_ANSWER.diagnostics);
+  } finally {
+    clearInterval(noise);
+    c.dispose();
+  }
+});
+
 test("cancelling while get_diagnostics waits still cancels the turn and answers the tool", async () => {
   const cli = fakeEngine("tool-cancel", TOOL_ENGINE);
   const { source } = diagSource();

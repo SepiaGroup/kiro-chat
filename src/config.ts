@@ -12,7 +12,7 @@ import {
 } from "./diagnosticsContext";
 import { backgroundAnalysisAdvice } from "./diagnosticsAdvice";
 import { buildToolResponse } from "./diagnosticsTool";
-import { EditorSnapshot, inside, pathKey, pickEditorContext } from "./editorContext";
+import { EditorSnapshot, inside, insideReal, pathKey, pickEditorContext } from "./editorContext";
 import { DIAGNOSTICS_SCOPES, DiagnosticsScope, ExtSettingChange, ExtSettings } from "./extSettings";
 import { EngineSetting, InteractionMode } from "./types";
 
@@ -73,7 +73,7 @@ export async function writeExtSetting(change: ExtSettingChange): Promise<void> {
 
 export function diagnosticsSettings(): DiagnosticsSettings {
   const c = readConfig();
-  return { warnings: c.diagnosticsIncludeWarnings, includeSource: c.diagnosticsIncludeSource, sources: c.diagnosticsSources, scope: c.diagnosticsScope, agentHint: c.diagnosticsAgentHint };
+  return { warnings: c.diagnosticsIncludeWarnings, includeSource: c.diagnosticsIncludeSource, sources: c.diagnosticsSources, scope: c.diagnosticsScope };
 }
 
 let lastActiveFile: string | undefined;
@@ -127,7 +127,7 @@ function codeText(code: vscode.Diagnostic["code"]): string | undefined {
 const MAX_SOURCE_FILE_BYTES = 1_000_000;
 
 /** Source lines for one report: from the open editor if the file is open, else from disk, each file read once. */
-function sourceLineReader(): (file: string, line: number) => string | undefined {
+function sourceLineReader(cwd: string): (file: string, line: number) => string | undefined {
   const files = new Map<string, (line: number) => string | undefined>();
   const open = (file: string): ((line: number) => string | undefined) => {
     const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "file" && pathKey(d.uri.fsPath) === pathKey(file));
@@ -135,7 +135,8 @@ function sourceLineReader(): (file: string, line: number) => string | undefined 
       return (n) => (n >= 0 && n < doc.lineCount ? doc.lineAt(n).text : undefined);
     }
     try {
-      if (fs.statSync(file).size > MAX_SOURCE_FILE_BYTES) {
+      // A link inside the folder that points outside it must not make a file elsewhere readable.
+      if (!insideReal(cwd, file, fs.realpathSync) || fs.statSync(file).size > MAX_SOURCE_FILE_BYTES) {
         return () => undefined;
       }
       const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
@@ -210,7 +211,7 @@ export function diagnosticsSourceFor(cwd: string): DiagnosticsSource {
   return {
     enabled: () => readConfig().shareDiagnostics,
     agentHint: () => readConfig().diagnosticsAgentHint,
-    report: (edited) => buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader()),
+    report: (edited) => buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader(cwd)),
     forFiles: (paths) => {
       const settings = diagnosticsSettings();
       return buildToolResponse(
@@ -218,7 +219,7 @@ export function diagnosticsSourceFor(cwd: string): DiagnosticsSource {
         cwd,
         { includeSource: settings.includeSource, sources: settings.sources },
         (file) => vscode.languages.getDiagnostics(vscode.Uri.file(file)).map((d) => rawDiagnostic(file, d)),
-        sourceLineReader()
+        sourceLineReader(cwd)
       );
     },
     onChange: (listener) => vscode.languages.onDidChangeDiagnostics((e) => listener(e.uris.filter((u) => u.scheme === "file").map((u) => u.fsPath))),
@@ -227,7 +228,7 @@ export function diagnosticsSourceFor(cwd: string): DiagnosticsSource {
 
 /** What the next prompt would carry (for `/diagnostics`), ignoring the on/off setting. */
 export function diagnosticsPreview(cwd: string, edited: string[]): string | undefined {
-  return buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader()).text;
+  return buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader(cwd)).text;
 }
 
 const HIDE_ADVICE_KEY = "kiroChat.hideBackgroundAnalysisAdvice";
