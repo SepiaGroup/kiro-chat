@@ -2,7 +2,7 @@
 // diagnostics can be sent first. Pure: no vscode, the clock is injected.
 
 import { resolve } from "path";
-import { inside } from "./editorContext";
+import { inside, pathKey } from "./editorContext";
 import { ChatEvent } from "./types";
 
 /** Most files remembered; the oldest edits are dropped first. */
@@ -12,8 +12,8 @@ export const MAX_EDITED = 100;
 const WRITE_KINDS = new Set(["edit", "delete", "move"]);
 
 export class EditedFiles {
-  /** Path -> when it was last edited. Map order is oldest edit first. */
-  private readonly files = new Map<string, number>();
+  /** `pathKey` -> the path and when it was last edited. Map order is oldest edit first. */
+  private readonly files = new Map<string, { path: string; at: number }>();
   private last: number | undefined;
 
   constructor(
@@ -40,8 +40,9 @@ export class EditedFiles {
         continue;
       }
       const at = this.now();
-      this.files.delete(abs); // so a repeat edit moves to the newest end
-      this.files.set(abs, at);
+      const key = pathKey(abs);
+      this.files.delete(key); // so a repeat edit moves to the newest end
+      this.files.set(key, { path: abs, at });
       this.last = at;
       recorded = true;
       if (this.files.size > MAX_EDITED) {
@@ -53,7 +54,7 @@ export class EditedFiles {
 
   /** Absolute paths, oldest edit first. */
   list(): string[] {
-    return [...this.files.keys()];
+    return [...this.files.values()].map((f) => f.path);
   }
 
   /** Milliseconds since the latest edit, or undefined when nothing was edited. */

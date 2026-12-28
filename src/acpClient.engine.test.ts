@@ -373,7 +373,7 @@ function diagSource(): {
     enabled: boolean;
     text?: string;
     reportedFor: string[][];
-    listeners: Set<() => void>;
+    listeners: Set<(files: string[]) => void>;
     toolCalls: string[][];
     toolFails: boolean;
     hint: boolean;
@@ -383,7 +383,7 @@ function diagSource(): {
     enabled: true,
     text: undefined as string | undefined,
     reportedFor: [] as string[][],
-    listeners: new Set<() => void>(),
+    listeners: new Set<(files: string[]) => void>(),
     toolCalls: [] as string[][],
     toolFails: false,
     hint: false, // off in the tests that count the prompt's context items; the note has its own tests
@@ -719,6 +719,97 @@ test("a prompt cancelled while waiting for the language server does not use up t
     await second;
     await c.prompt("third");
     assert.deepEqual(sentResources(events).map((r) => r.resource.uri), ["vscode-diagnostics-note"]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("changes to files outside the chat's folder or in build output do not keep the wait going; changes inside do", async () => {
+  const cli = fakeEngine("diag-onchange", DIAG_ENGINE);
+  const wait = { minMs: 100, quietMs: 100, maxMs: 700, slowAfterMs: 5000 };
+  const results: Array<{ ms: number }> = [];
+  for (const [name, files] of [
+    ["outside", ["/elsewhere/other.cs"]],
+    ["build-output", [join(cli, "obj", "x.cs")]],
+    ["inside", [join(cli, "src", "b.cs")]],
+  ] as const) {
+    const { source, state } = diagSource();
+    const folder = name === "outside" ? cli : cli;
+    const { c } = client(folder, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+    try {
+      await c.start();
+      await c.prompt("edit it"); // the agent edits src/a.cs: the next prompt waits
+      const noise = setInterval(() => state.listeners.forEach((l) => l([...files])), 20);
+      const t = Date.now();
+      await c.prompt("next");
+      clearInterval(noise);
+      results.push({ ms: Date.now() - t });
+    } finally {
+      c.dispose();
+    }
+  }
+  assert.ok(results[0].ms < 450, `outside: ${results[0].ms} ms`);
+  assert.ok(results[1].ms < 450, `build output: ${results[1].ms} ms`);
+  assert.ok(results[2].ms >= 650, `inside: ${results[2].ms} ms (the changes kept it waiting until the maximum)`);
+});
+
+test("a wait that ran out says the list may be incomplete, and 'none now' is not claimed", async () => {
+  const cli = fakeEngine("diag-timeout", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const wait = { minMs: 50, quietMs: 50, maxMs: 300, slowAfterMs: 5000 };
+  const { c, events } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  const noisy = (): NodeJS.Timeout => setInterval(() => state.listeners.forEach((l) => l([join(cli, "src", "a.cs")])), 20);
+  try {
+    await c.start();
+    await c.prompt("one"); // no edit yet, so no wait
+    assert.equal(sentResources(events)[0].resource.text, "ERR1");
+    state.text = "ERR2";
+    await c.prompt("edit it"); // reported at once; the agent then edits a file
+    assert.equal(sentResources(events)[0].resource.text, "ERR2");
+    // The server never goes quiet after that edit: the wait times out and the list says it may be incomplete.
+    state.text = "ERR3";
+    let noise = noisy();
+    await c.prompt("next");
+    clearInterval(noise);
+    assert.match(sentResources(events)[0].resource.text, /^ERR3\n.*still analyzing.*may be incomplete/s);
+    assert.ok(noticesOf(events).some((n) => /^Sent diagnostics.*still analyzing/.test(n)));
+    // Errors gone, but the server is still busy: do not claim they are fixed.
+    await c.prompt("edit again"); // same errors: nothing new to send; the agent edits again
+    assert.deepEqual(sentResources(events), []);
+    state.text = undefined;
+    noise = noisy();
+    await c.prompt("after");
+    clearInterval(noise);
+    const later = sentResources(events)[0].resource.text;
+    assert.match(later, /none yet.*still analyzing/s);
+    assert.doesNotMatch(later, /none now/);
+    // Once the server is quiet, "none now" does go out.
+    await c.prompt("quiet now");
+    assert.match(sentResources(events)[0].resource.text, /none now/);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a prompt cancelled during the wait: the resent prompt waits again", async () => {
+  const cli = fakeEngine("diag-resend", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const { c } = client(cli, undefined, {
+    diagnostics: source,
+    diagnosticsWaitMs: { minMs: 300, quietMs: 50, maxMs: 300, slowAfterMs: 5000 },
+  });
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    const second = c.prompt("next");
+    await new Promise((r) => setTimeout(r, 50));
+    c.cancel();
+    await second; // cancelled before it was sent
+    const t = Date.now();
+    await c.prompt("next again");
+    assert.ok(Date.now() - t >= 250, `the resent prompt waited ${Date.now() - t} ms`);
   } finally {
     c.dispose();
   }

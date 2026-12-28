@@ -377,7 +377,7 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   the diff in the event counts as well, so edits show up either way.
   After an edit, a prompt within 15 s waits for `onDidChangeDiagnostics` to go
   quiet (at least 0.6 s, quiet for 0.4 s, at most 2.5 s; the chat says so past
-  0.8 s) because Roslyn needs a moment. `cancel()` during that wait aborts it
+  0.8 s) because Roslyn needs a moment. `waitForQuiet` says why it ended (`quiet`, `timeout`, `aborted`): after a timeout the block gets a "may be incomplete" line and "none now" is replaced by "none yet" (the earlier errors may not be fixed), after an abort the next prompt waits again. Only `onDidChangeDiagnostics` events for files inside the chat's folder (and not build output) count, so a noisy server elsewhere can't keep the wait going. `cancel()` during that wait aborts it
   and the prompt is never sent (nothing reaches the engine, so no
   `session/cancel`). While it waits `running` is already true, so `steer()` is
   refused with a message.

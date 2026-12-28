@@ -15,11 +15,17 @@ export interface QuietWaitOptions {
   signal?: AbortSignal;
 }
 
-/** Resolves true when the wait ended by itself, false when `signal` aborted it. */
+/**
+ * Why the wait ended: `quiet` (nothing changed for `quietMs`), `timeout` (it
+ * hit `maxMs` while changes were still coming, so the result may be incomplete),
+ * or `aborted` (by `signal`).
+ */
+export type WaitResult = "quiet" | "timeout" | "aborted";
+
 export function waitForQuiet(
   subscribe: (onChange: () => void) => { dispose(): void },
   o: QuietWaitOptions
-): Promise<boolean> {
+): Promise<WaitResult> {
   return new Promise((resolve) => {
     const start = Date.now();
     let lastChange = start;
@@ -27,26 +33,28 @@ export function waitForQuiet(
     const sub = subscribe(() => {
       lastChange = Date.now();
     });
-    const done = (completed: boolean): void => {
+    const done = (result: WaitResult): void => {
       clearInterval(timer);
       o.signal?.removeEventListener("abort", onAbort);
       sub.dispose();
-      resolve(completed);
+      resolve(result);
     };
-    const onAbort = (): void => done(false);
+    const onAbort = (): void => done("aborted");
     const tick = (): void => {
       const now = Date.now();
       if (!slow && now - start >= o.slowAfterMs) {
         slow = true;
         o.onSlow();
       }
-      if (now - start >= o.maxMs || (now - start >= o.minMs && now - lastChange >= o.quietMs)) {
-        done(true);
+      if (now - start >= o.minMs && now - lastChange >= o.quietMs) {
+        done("quiet");
+      } else if (now - start >= o.maxMs) {
+        done("timeout");
       }
     };
     const timer = setInterval(tick, 25);
     if (o.signal?.aborted) {
-      done(false);
+      done("aborted");
       return;
     }
     o.signal?.addEventListener("abort", onAbort);

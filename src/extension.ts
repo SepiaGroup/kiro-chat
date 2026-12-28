@@ -14,6 +14,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Kiro Chat", { log: true });
   context.subscriptions.push(output);
   trackActiveEditor(context);
+  const provider = new ChatViewProvider(context, output);
+
   // Diagnostics for closed files need the C# extension to analyze the whole solution; say so once.
   adviseBackgroundAnalysis(context);
   context.subscriptions.push(
@@ -36,8 +38,6 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     })
   );
-
-  const provider = new ChatViewProvider(context, output);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(
       ChatViewProvider.viewType,

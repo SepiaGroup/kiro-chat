@@ -7,7 +7,7 @@ const idle = (): { dispose(): void } => ({ dispose: () => undefined });
 
 test("with no changes it waits the minimum, then ends", async () => {
   const t = Date.now();
-  assert.equal(await waitForQuiet(idle, opts), true);
+  assert.equal(await waitForQuiet(idle, opts), "quiet");
   const ms = Date.now() - t;
   assert.ok(ms >= 55 && ms < 300, `waited ${ms} ms`);
 });
@@ -21,11 +21,24 @@ test("changes keep it waiting until they stop, but never past the maximum", asyn
   };
   const busy = setInterval(() => fire(), 20);
   const t = Date.now();
-  assert.equal(await waitForQuiet(sub, opts), true);
+  assert.equal(await waitForQuiet(sub, opts), "timeout", "changes never stopped, so the wait gave up");
   clearInterval(busy);
   const ms = Date.now() - t;
   assert.ok(ms >= 380 && ms < 700, `waited ${ms} ms`);
   assert.equal(disposed, true);
+});
+
+test("changes that stop before the maximum end as quiet, not as a timeout", async () => {
+  let fire: () => void = () => undefined;
+  const sub = (cb: () => void): { dispose(): void } => {
+    fire = cb;
+    return { dispose: () => undefined };
+  };
+  const busy = setInterval(() => fire(), 20);
+  setTimeout(() => clearInterval(busy), 120);
+  const t = Date.now();
+  assert.equal(await waitForQuiet(sub, opts), "quiet");
+  assert.ok(Date.now() - t < 350);
 });
 
 test("a wait that passes the slow point says so once", async () => {
@@ -45,7 +58,7 @@ test("aborting ends the wait at once with false and drops the subscription", asy
   const ctl = new AbortController();
   const p = waitForQuiet(() => ({ dispose: () => (disposed = true) }), { ...opts, minMs: 5000, maxMs: 5000, signal: ctl.signal });
   setTimeout(() => ctl.abort(), 30);
-  assert.equal(await p, false);
+  assert.equal(await p, "aborted");
   assert.equal(disposed, true);
 });
 
@@ -53,6 +66,6 @@ test("an already aborted signal returns false without waiting", async () => {
   const ctl = new AbortController();
   ctl.abort();
   const t = Date.now();
-  assert.equal(await waitForQuiet(idle, { ...opts, signal: ctl.signal }), false);
+  assert.equal(await waitForQuiet(idle, { ...opts, signal: ctl.signal }), "aborted");
   assert.ok(Date.now() - t < 50);
 });
