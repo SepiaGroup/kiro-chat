@@ -61,7 +61,8 @@ elsewhere (for example into the bottom panel) if you prefer.
   symbol (below) are `auto`: on when the chat's folder is trusted and has a
   `.sln`, `.slnx` or `.csproj` (up to three folders down), off elsewhere and
   when no folder is open. The ⚙ checkboxes, and `/diagnostics on|off`, save
-  `on` or `off` for this folder only (in its `.vscode/settings.json`). Set the
+  `on` or `off` for this folder only (in its `.vscode/settings.json`; that
+  file is often committed, so check your diff). Set the
   setting to `on` or `off` in your user settings to choose for every folder.
 - **Diagnostics.** With `kiroChat.shareDiagnostics` on (or the
   **Send diagnostics** box in ⚙ Settings, or `/diagnostics on`), the errors
@@ -100,13 +101,16 @@ elsewhere (for example into the bottom panel) if you prefer.
   missing, and after you confirm writes `.kiro/settings/lsp.json` and the
   steering file `.kiro/steering/kiro-cli-chat-extension.md`. The engine gives that file
   to the agent in every chat (also in the kiro-cli terminal): use the code
-  tool's C# results as they are, without a text search to check them, and
-  check changed files with Get Diagnostics before building. Without it the
+  tool's C# results as they are, without a text search to check them, rename
+  with Semantic Rename (not the code tool's own rename, which has no review
+  step and can't be undone), and check changed files with Get Diagnostics before building. Without it the
   agent also ran grep. You can edit or delete it; an existing one is never
   replaced. If `lsp.json`
   is already there with other languages, it adds C# and saves it, keeping the
   rest. If it can't read the file (not JSON, or no `"languages"`), it opens
-  it and puts the C# entry on the clipboard to paste. The file names `kiro-roslyn`, which only
+  it and puts the C# entry on the clipboard to paste (the question lists that
+  step too). On Windows the entry runs `kiro-roslyn` through `cmd`, so a folder
+  shared between macOS and Windows needs the entry of one of them. The file names `kiro-roslyn`, which only
   Kiro Chat's engine finds, so it is safe to commit (the kiro-cli terminal
   says the server is not installed). The first lookup in a chat waits until
   Roslyn has loaded the solution, a few seconds, so its answer covers every

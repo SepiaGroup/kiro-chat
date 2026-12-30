@@ -27,7 +27,9 @@ function deps(over: {
   const programs = over.programs ?? {};
   const run: Runner = async (command, args, env) => {
     over.ran?.push({ command, args, env });
-    return command in programs ? { ok: true, output: programs[command] } : { ok: false, output: "" };
+    // A key with arguments ("dotnet --version") wins over the bare command.
+    const key = [`${command} ${args.join(" ")}`, command].find((k) => k in programs);
+    return key ? { ok: true, output: programs[key] } : { ok: false, output: "" };
   };
   return {
     run,
@@ -106,6 +108,20 @@ test("no .NET SDK: not ready and says what to do", async () => {
   assert.equal(sdk?.ok, false);
   assert.match(sdk?.detail ?? "", /Install it/);
   assert.match(csharpSetupNotice(r, { kind: "configured" }, true) ?? "", /\.NET SDK is not installed/);
+});
+
+test("the SDK is checked with the .NET the gate uses first, with its environment, and the detail says which", async () => {
+  const ran: Ran[] = [];
+  const dotnet = "/store/dotnet-10/dotnet";
+  const viaFound = await checkCSharpSetup(deps({ programs: { ...allPrograms, [`${dotnet} --version`]: "10.0.405\n" }, tree: sln, dotnet, ran }));
+  const item = viaFound.items.find((i) => i.id === "dotnet");
+  assert.equal(item?.ok, true);
+  assert.match(item?.detail ?? "", /10\.0\.405 \(\/store\/dotnet-10\/dotnet\)/);
+  assert.deepEqual(ran.find((x) => x.command === dotnet)?.env, { DOTNET_ROOT: "/store/dotnet-10", DOTNET_MULTILEVEL_LOOKUP: "0" });
+  assert.equal(ran.some((x) => x.command === "dotnet"), false);
+  // A runtime-only install (no SDK): the PATH's dotnet is asked next.
+  const runtimeOnly = await checkCSharpSetup(deps({ programs: allPrograms, tree: sln, dotnet }));
+  assert.match(runtimeOnly.items.find((i) => i.id === "dotnet")?.detail ?? "", /dotnet on the PATH/);
 });
 
 test("dotnet output that is not a version does not count", async () => {

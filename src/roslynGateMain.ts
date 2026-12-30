@@ -12,8 +12,12 @@ import { spawn } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { findProjectFile } from "./lspCheck";
+import { fsListDir } from "./fsListDir";
 import { GateLogic, HOLD_CAP_MS, LspFramer, ReferenceSorter } from "./roslynGate";
 import { parseGateConfig } from "./roslynLauncher";
+
+/** How long Roslyn may take to exit after its stdin ends before it is stopped. */
+const EXIT_GRACE_MS = 5000;
 
 function fail(message: string): never {
   process.stderr.write(`kiro-roslyn: ${message}\n`);
@@ -49,20 +53,19 @@ function main(): void {
   const command = dll ? (config.dotnet as string) : config.server;
   const args = [...(dll ? [config.server] : []), "--stdio", "--autoLoadProjects", ...extra];
 
-  // With no project under the folder Roslyn never says it has loaded, so there is nothing to wait for.
-  const listDir = (dir: string) => {
-    try {
-      return fs.readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, isDir: e.isDirectory() }));
-    } catch {
-      return [];
-    }
-  };
-  const gate = new GateLogic(findProjectFile(listDir, process.cwd()) !== undefined);
+  // With no project under the folder Roslyn never says it has loaded, so there is nothing to wait for. The
+  // engine starts its servers in the chat's folder (`spawn(command, args, { cwd: workspaceRoot })`, read in
+  // the engine's bundle), the same folder extension.ts checks.
+  const gate = new GateLogic(findProjectFile(fsListDir, process.cwd()) !== undefined);
   const sorter = new ReferenceSorter();
 
   const server = spawn(command, args, { env, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   server.on("error", (err) => fail(`could not start Roslyn (${err.message}).`));
-  server.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+  // "close", not "exit": Roslyn's stdout is read to the end first, so its last reply is not cut off.
+  server.on("close", (code, signal) => {
+    const status = code ?? (signal ? 1 : 0);
+    process.stdout.write("", () => process.exit(status));
+  });
   // The engine may close our stdout or Roslyn's stdin first; neither must crash the relay.
   server.stdin.on("error", () => undefined);
   process.stdout.on("error", () => undefined);
@@ -73,12 +76,25 @@ function main(): void {
       server.stdin.write(f);
     }
   };
-  const release = (): void => {
-    if (cap) {
+  const stopCap = (): void => {
+    if (cap && gate.state === "released") {
       clearTimeout(cap);
       cap = undefined;
     }
+  };
+  const release = (): void => {
     send(gate.release());
+    stopCap();
+  };
+  let ending = false;
+  const endServer = (): void => {
+    if (ending) {
+      return;
+    }
+    ending = true;
+    server.stdin.end();
+    // Roslyn exits when its stdin ends; one that lingers is stopped so nothing is left behind.
+    setTimeout(() => server.kill(), EXIT_GRACE_MS).unref();
   };
 
   const fromEngine = new LspFramer();
@@ -87,14 +103,25 @@ function main(): void {
       sorter.fromEngine(frame);
       const { send: now, holdStarted } = gate.fromEngine(frame);
       send(now);
+      stopCap();
       if (holdStarted) {
-        cap = setTimeout(release, HOLD_CAP_MS);
+        cap = setTimeout(() => {
+          // Shown in the engine's log: the first lookups go on now and may come from the open file only.
+          process.stderr.write(
+            `kiro-roslyn: Roslyn did not say its projects loaded within ${HOLD_CAP_MS / 1000} s. Lookups go on now; the first answers may be incomplete.\n`
+          );
+          release();
+        }, HOLD_CAP_MS);
+      }
+      if (frame.msg?.method === "exit") {
+        // After shutdown and exit Roslyn replies but keeps running while its stdin is open (probed).
+        endServer();
       }
     }
   });
   process.stdin.on("end", () => {
     release();
-    server.stdin.end();
+    endServer();
   });
 
   const fromServer = new LspFramer();
@@ -102,16 +129,16 @@ function main(): void {
     for (const frame of fromServer.push(chunk)) {
       process.stdout.write(sorter.fromServer(frame));
       const flush = gate.fromServer(frame);
-      if (flush.length > 0 || gate.state === "released") {
-        if (cap) {
-          clearTimeout(cap);
-          cap = undefined;
-        }
+      if (flush.length > 0) {
         send(flush);
       }
+      stopCap();
     }
   });
 
+  // The engine stops a server with shutdown, exit, then `kill()` (SIGTERM on macOS). Roslyn and its BuildHost
+  // go with it (probed: nothing left). On Windows there are no such signals: the engine's kill ends the process
+  // it started, our stdin then ends, and Roslyn follows its stdin.
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     process.on(sig, () => {
       server.kill();

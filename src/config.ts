@@ -12,11 +12,12 @@ import {
   DiagnosticsSource,
   RawDiagnostic,
 } from "./diagnosticsContext";
+import { fsListDir } from "./fsListDir";
 import { backgroundAnalysisAdvice } from "./diagnosticsAdvice";
 import { buildToolResponse } from "./diagnosticsTool";
 import { EditorSnapshot, inside, insideReal, pathKey, pickEditorContext } from "./editorContext";
 import { DIAGNOSTICS_SCOPES, DiagnosticsScope, ExtSettingChange, ExtSettings } from "./extSettings";
-import { AutoKey, isAutoKey, parseAutoValue, resolveAuto } from "./folderDefaults";
+import { AutoKey, inOpenFolder, isAutoKey, parseAutoValue, resolveAuto } from "./folderDefaults";
 import { findProjectFile } from "./lspCheck";
 import { ChangedFile, findSymbol, RenamePlan, RenameRequest, RenameSource } from "./renameTool";
 import { EngineSetting, InteractionMode } from "./types";
@@ -63,13 +64,7 @@ export function csharpProjectIn(cwd: string): string | undefined {
   if (hit && Date.now() - hit.at < PROJECT_CACHE_MS) {
     return hit.file;
   }
-  const file = findProjectFile((dir) => {
-    try {
-      return fs.readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, isDir: e.isDirectory() }));
-    } catch {
-      return [];
-    }
-  }, cwd);
+  const file = findProjectFile(fsListDir, cwd);
   projectCache.set(cwd, { at: Date.now(), file });
   return file;
 }
@@ -84,8 +79,8 @@ function folderConfig(cwd: string): vscode.WorkspaceConfiguration {
  * no folder runs in the home folder, and a project somewhere below it says nothing about this chat.
  */
 export function autoCSharpProject(cwd: string): string | undefined {
-  const open = (vscode.workspace.workspaceFolders ?? []).some((f) => pathKey(f.uri.fsPath) === pathKey(cwd) || inside(f.uri.fsPath, cwd));
-  return open ? csharpProjectIn(cwd) : undefined;
+  const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  return inOpenFolder(folders, cwd) ? csharpProjectIn(cwd) : undefined;
 }
 
 /** Whether `kiroChat.<key>` (auto, on or off) is on for a chat in `cwd`. */

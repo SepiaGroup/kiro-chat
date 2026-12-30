@@ -12,6 +12,8 @@ test("the steering file names both tools, says not to cross-check with grep, and
   const t = steeringText();
   assert.match(t, /code intelligence tool/);
   assert.match(t, /Don't also run grep/);
+  assert.match(t, /To rename a symbol, use the semantic_rename tool if you have it/);
+  assert.doesNotMatch(t, /symbols and renames, use the code intelligence tool/);
   assert.match(t, /if you have the get_diagnostics tool/);
   assert.match(t, /run the project's build, if it has one/);
   assert.doesNotMatch(t, /\u2014/);

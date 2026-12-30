@@ -162,12 +162,17 @@ export async function checkCSharpSetup(deps: CheckDeps): Promise<CheckResult> {
     server = roslyn.server;
   }
 
-  // Roslyn loads projects with the .NET SDK's MSBuild, so a runtime alone is not enough.
-  const sdk = await deps.run("dotnet", ["--version"]);
-  const sdkVersion = sdk.output.trim().split(/\r?\n/)[0] ?? "";
+  // Roslyn loads projects with the .NET SDK's MSBuild, so a runtime alone is not enough. First the `dotnet`
+  // the gate gives Roslyn (with the same environment), then the one on the PATH; the detail says which.
+  const versionOf = (r: CommandResult): string | undefined => {
+    const v = r.output.trim().split(/\r?\n/)[0] ?? "";
+    return r.ok && /^\d+\.\d+/.test(v) ? v : undefined;
+  };
+  const found = deps.dotnet ? versionOf(await deps.run(deps.dotnet, ["--version"], dotnetEnv(deps.dotnet))) : undefined;
+  const onPath = found ? undefined : versionOf(await deps.run("dotnet", ["--version"]));
   items.push(
-    sdk.ok && /^\d/.test(sdkVersion)
-      ? { id: "dotnet", ok: true, detail: `.NET SDK ${sdkVersion}` }
+    found || onPath
+      ? { id: "dotnet", ok: true, detail: `.NET SDK ${found ?? onPath} (${found ? deps.dotnet : "dotnet on the PATH"})` }
       : { id: "dotnet", ok: false, detail: "The .NET SDK was not found. Roslyn needs it to load projects. Install it, then try again." }
   );
 

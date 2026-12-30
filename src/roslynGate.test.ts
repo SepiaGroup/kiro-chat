@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GateLogic, LspFramer, ReferenceSorter, type LspFrame } from "./roslynGate";
+import { GateLogic, LspFramer, MAX_HEADER_BYTES, MAX_PARSE_BYTES, ReferenceSorter, type LspFrame } from "./roslynGate";
 
 function frame(msg: object): Buffer {
   const body = Buffer.from(JSON.stringify(msg), "utf8");
@@ -144,4 +144,44 @@ test("ReferenceSorter forgets a cancelled request and keeps number and string id
   const reply = one({ id: "4", result: [loc("file:///b.cs", 1, 0), loc("file:///a.cs", 1, 0)] });
   assert.equal(s.fromServer(reply), reply.raw);
   assert.equal(s.pendingCount, 1);
+});
+
+
+test("LspFramer streams a frame over the parse limit through in pieces, then frames again", () => {
+  const f = new LspFramer();
+  const body = Buffer.alloc(MAX_PARSE_BYTES + 10, 0x61);
+  const big = Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "latin1"), body]);
+  const next = frame({ id: 3, method: "textDocument/references" });
+  const all = Buffer.concat([big, next]);
+  const pieces = [...f.push(all.subarray(0, 1000)), ...f.push(all.subarray(1000, 5_000_000)), ...f.push(all.subarray(5_000_000))];
+  const partial = pieces.filter((p) => p.partial);
+  assert.equal(Buffer.concat(partial.map((p) => p.raw)).length, big.length);
+  assert.ok(partial.every((p) => p.msg === undefined));
+  const last = pieces[pieces.length - 1];
+  assert.equal(last.partial, undefined);
+  assert.equal(last.msg?.method, "textDocument/references");
+});
+
+test("LspFramer does not buffer a bogus length or a header that never ends", () => {
+  const f = new LspFramer();
+  const out = f.push(Buffer.from("Content-Length: 2000000000\r\n\r\n{", "latin1"));
+  assert.equal(out.length, 1);
+  assert.equal(out[0].partial, true);
+  const g = new LspFramer();
+  assert.deepEqual(g.push(Buffer.alloc(1000, 0x62)), []);
+  const passed = g.push(Buffer.alloc(MAX_HEADER_BYTES, 0x62));
+  assert.equal(passed.length, 1);
+  assert.equal(passed[0].raw.length, MAX_HEADER_BYTES + 1000);
+});
+
+test("GateLogic holds unreadable frames in order, and an oversized frame ends the hold in order", () => {
+  const g = new GateLogic(true);
+  g.fromEngine(one({ method: "initialized" }));
+  const open = one({ method: "textDocument/didOpen" });
+  const junk = new LspFramer().push(Buffer.from("Content-Length: 3\r\n\r\n{x}", "latin1"))[0];
+  assert.deepEqual(g.fromEngine(open).send, []);
+  assert.deepEqual(g.fromEngine(junk).send, []);
+  const piece: LspFrame = { raw: Buffer.from("piece"), msg: undefined, partial: true };
+  assert.deepEqual(g.fromEngine(piece).send, [open.raw, junk.raw, piece.raw]);
+  assert.equal(g.state, "released");
 });

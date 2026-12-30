@@ -38,6 +38,16 @@ export const CSHARP_PRESET: LspPreset = {
   excludePatterns: ["**/bin/**", "**/obj/**"],
 };
 
+/**
+ * The entry for this machine. On Windows the engine starts servers with Node's `spawn` and no shell
+ * (read in its bundle), which finds only `.exe` and `.com` programs and refuses `.cmd` files, so the
+ * launcher `kiro-roslyn.cmd` is run through `cmd`, which finds it on the PATH. Its `where.exe` check
+ * passes for `cmd`. A folder shared between macOS and Windows needs the entry of one of them.
+ */
+export function csharpPreset(windows: boolean): LspPreset {
+  return windows ? { ...CSHARP_PRESET, command: "cmd", args: ["/d", "/c", LAUNCHER_COMMAND] } : CSHARP_PRESET;
+}
+
 function entry(preset: LspPreset): Record<string, unknown> {
   return {
     name: preset.name,

@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLspJson, CSHARP_PRESET, planLspWrite } from "./lspConfig";
+import { buildLspJson, CSHARP_PRESET, csharpPreset, planLspWrite } from "./lspConfig";
+
+test("on Windows the entry runs the .cmd launcher through cmd; elsewhere the bare name", () => {
+  assert.equal(csharpPreset(false), CSHARP_PRESET);
+  const win = JSON.parse(buildLspJson(csharpPreset(true))).languages.csharp;
+  assert.equal(win.command, "cmd");
+  assert.deepEqual(win.args, ["/d", "/c", "kiro-roslyn"]);
+  assert.equal(win.request_timeout_secs, 120);
+});
 
 test("buildLspJson writes the settled C# entry in the engine's key names", () => {
   const parsed = JSON.parse(buildLspJson(CSHARP_PRESET));

@@ -238,7 +238,7 @@
           ],
           "default": "auto",
           "scope": "resource",
-          "markdownDescription": "Send the errors VS Code shows (for example from the C# extension) to the agent with your prompt, only when there are some. They cover the files in the chat's folder (see `kiroChat.diagnosticsScope`). `auto` (default) turns it on in a trusted folder with a C# solution or project and off elsewhere; the ⚙ checkbox saves `on` or `off` for that folder. For closed files in C#, set `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` and `dotnet.backgroundAnalysis.compilerDiagnosticsScope` to `fullSolution`."
+          "markdownDescription": "Send the errors VS Code shows (for example from the C# extension) to the agent with your prompt, only when there are some. They cover the files in the chat's folder (see `kiroChat.diagnosticsScope`). `auto` (default) turns it on in a trusted folder with a C# solution or project and off elsewhere; the ⚙ checkbox saves `on` or `off` in that folder's `.vscode/settings.json`, a file that is often committed. For closed files in C#, set `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` and `dotnet.backgroundAnalysis.compilerDiagnosticsScope` to `fullSolution`."
         },
         "kiroChat.diagnosticsScope": {
           "type": "string",
@@ -277,7 +277,7 @@
           ],
           "default": "auto",
           "scope": "resource",
-          "markdownDescription": "Let the agent rename a symbol through the language server (for C#, Roslyn), which updates every reference in one step. `auto` (default) turns it on in a trusted folder with a C# solution or project and off elsewhere; the ⚙ checkbox saves `on` or `off` for that folder. The agent's Semantic Rename tool changes and saves the files at once, so in Supervised mode Kiro Chat first shows an Allow or Deny card in the chat (also on a paired phone); in Autopilot it just goes ahead. The engine's \"Review changes\" card follows and Deny there puts the files back. Files with unsaved changes, files outside the folder, and renames of more than 50 files or 500 places are refused. The engine is told when a chat starts, so a chat that is already open needs a window reload after you turn this on."
+          "markdownDescription": "Let the agent rename a symbol through the language server (for C#, Roslyn), which updates every reference in one step. `auto` (default) turns it on in a trusted folder with a C# solution or project and off elsewhere; the ⚙ checkbox saves `on` or `off` in that folder's `.vscode/settings.json`, a file that is often committed. The agent's Semantic Rename tool changes and saves the files at once, so in Supervised mode Kiro Chat first shows an Allow or Deny card in the chat (also on a paired phone); in Autopilot it just goes ahead. The engine's \"Review changes\" card follows and Deny there puts the files back. Files with unsaved changes, files outside the folder, and renames of more than 50 files or 500 places are refused. The engine is told when a chat starts, so a chat that is already open needs a window reload after you turn this on."
         },
         "kiroChat.codeIntelligence": {
           "type": "string",
@@ -293,7 +293,7 @@
           ],
           "default": "auto",
           "scope": "resource",
-          "markdownDescription": "Let the agent look up definitions, references, symbols and more through language servers that the Kiro engine starts itself (its Code Intelligence tool). `auto` (default) turns it on in a trusted folder with a C# solution or project and off elsewhere; the ⚙ checkbox saves `on` or `off` for that folder. The servers come from `.kiro/settings/lsp.json` in the folder, so this is off in Restricted Mode. For C#, run **Kiro Chat: Set Up C# Language Server** first. Each chat starts its own server at its first lookup (about 430 MB for a 10-project solution) and stops it when the chat closes. The engine is told when a chat starts, so a chat that is already open needs a window reload after you turn this on."
+          "markdownDescription": "Let the agent look up definitions, references, symbols and more through language servers that the Kiro engine starts itself (its Code Intelligence tool). `auto` (default) turns it on in a trusted folder with a C# solution or project and off elsewhere; the ⚙ checkbox saves `on` or `off` in that folder's `.vscode/settings.json`, a file that is often committed. The servers come from `.kiro/settings/lsp.json` in the folder, so this is off in Restricted Mode. For C#, run **Kiro Chat: Set Up C# Language Server** first. Each chat starts its own server at its first lookup (about 430 MB for a 10-project solution) and stops it when the chat closes. The engine is told when a chat starts, so a chat that is already open needs a window reload after you turn this on."
         },
         "kiroChat.diagnosticsSources": {
           "type": "array",

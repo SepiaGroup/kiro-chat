@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isAutoKey, parseAutoValue, resolveAuto } from "./folderDefaults";
+import { inOpenFolder, isAutoKey, parseAutoValue, resolveAuto } from "./folderDefaults";
 
 test("parseAutoValue: on/off/auto, the old booleans, and anything else is auto", () => {
   assert.equal(parseAutoValue("on"), "on");
@@ -24,4 +24,14 @@ test("resolveAuto: auto is on only in a trusted C# folder; on and off are kept e
 test("isAutoKey covers the three settings only", () => {
   assert.ok(isAutoKey("shareDiagnostics") && isAutoKey("semanticRename") && isAutoKey("codeIntelligence"));
   assert.ok(!isAutoKey("diagnosticsIncludeWarnings") && !isAutoKey("constructor"));
+});
+
+test("inOpenFolder: the folder itself or below it, not above or beside it; Windows paths ignore case", () => {
+  const folders = ["/w/app", "/w/lib"];
+  assert.equal(inOpenFolder(folders, "/w/app", "darwin"), true);
+  assert.equal(inOpenFolder(folders, "/w/app/src", "darwin"), true);
+  assert.equal(inOpenFolder(folders, "/w", "darwin"), false);
+  assert.equal(inOpenFolder(folders, "/w/apps", "darwin"), false);
+  assert.equal(inOpenFolder([], "/Users/me", "darwin"), false);
+  assert.equal(inOpenFolder(["C:\\Work\\App"], "c:\\work\\app", "win32"), true);
 });

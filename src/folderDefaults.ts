@@ -1,6 +1,8 @@
 // The settings that default to on in C# folders and off elsewhere (`auto`), and
 // how a value becomes on or off for one chat's folder. Pure.
 
+import { inside, pathKey } from "./editorContext";
+
 export const AUTO_KEYS = ["shareDiagnostics", "semanticRename", "codeIntelligence"] as const;
 export type AutoKey = (typeof AUTO_KEYS)[number];
 export type AutoValue = "auto" | "on" | "off";
@@ -27,4 +29,13 @@ export function parseAutoValue(value: unknown): AutoValue {
  */
 export function resolveAuto(value: AutoValue, csharpFolder: boolean, trusted: boolean): boolean {
   return value === "on" || (value === "auto" && csharpFolder && trusted);
+}
+
+/**
+ * Whether a chat in `cwd` is in one of the open folders (or below one). Only then does a C# project make
+ * `auto` on: a chat with no folder runs in the home folder, and a project somewhere below it says nothing
+ * about the chat.
+ */
+export function inOpenFolder(folders: readonly string[], cwd: string, platform: NodeJS.Platform = process.platform): boolean {
+  return folders.some((f) => pathKey(f, platform) === pathKey(cwd, platform) || inside(f, cwd));
 }

@@ -15,7 +15,7 @@ steps are in [CONTRIBUTING.md](CONTRIBUTING.md), manual checks in
 
 - Engine side, shared by both UIs: `acpClient.ts` (transport), `eventMapper.ts`
   (ACP → `ChatEvent`), `approvalRules.ts`, `questions.ts`, `fileMentions.ts`,
-  `editorContext.ts`, `errorAdvice.ts`, `lspConfig.ts`, `lspCheck.ts`, `roslynLauncher.ts`, `roslynGate.ts`, `folderDefaults.ts`, `remote/*` (remote access core, Tailscale and the QR code, pure), `detect.ts`, `cli.ts`, `enginePrep.ts`,
+  `editorContext.ts`, `errorAdvice.ts`, `lspConfig.ts`, `lspCheck.ts`, `roslynLauncher.ts`, `roslynGate.ts`, `csharpSetupPlan.ts`, `steeringFile.ts`, `folderDefaults.ts`, `fsListDir.ts` (reads the disk, no vscode), `remote/*` (remote access core, Tailscale and the QR code, pure), `detect.ts`, `cli.ts`, `enginePrep.ts`,
   `types.ts`.
 - Webview chat (editor tabs + side bar view): `chatViewProvider.ts`,
   `chatSession.ts` (extension side, with `uiTargets.ts` for its screens) and `webview/*.ts` (browser side, bundled

@@ -15,6 +15,8 @@
 export interface LspFrame {
   raw: Buffer;
   msg: LspMessage | undefined;
+  /** A piece of a frame too big to read (over `MAX_PARSE_BYTES`): passed on as it arrives, never buffered whole. */
+  partial?: boolean;
 }
 
 export interface LspMessage {
@@ -23,19 +25,40 @@ export interface LspMessage {
   [key: string]: unknown;
 }
 
-/** A frame bigger than this is passed on without being read as JSON (no LSP message the gate cares about is). */
-const MAX_PARSE_BYTES = 8 * 1024 * 1024;
+/** A frame bigger than this is passed on piece by piece without being read as JSON (no message the gate acts on is). */
+export const MAX_PARSE_BYTES = 8 * 1024 * 1024;
+/** Bytes without a header end beyond this are not LSP: passed on, so a stream without one can't fill memory. */
+export const MAX_HEADER_BYTES = 64 * 1024;
 
-/** Splits a byte stream into `Content-Length` framed messages. Bytes that are not a frame are passed on as they are. */
+/**
+ * Splits a byte stream into `Content-Length` framed messages. Bytes that are not a frame are passed on as they
+ * are. Memory stays bounded: a frame over `MAX_PARSE_BYTES` (also a bogus 2 GB `Content-Length`) is streamed
+ * through, and a header that never ends is passed on after `MAX_HEADER_BYTES`.
+ */
 export class LspFramer {
   private buf: Buffer = Buffer.alloc(0);
+  /** Bytes of an oversized frame still to pass on as they come. */
+  private passRemaining = 0;
 
   push(chunk: Buffer): LspFrame[] {
-    this.buf = this.buf.length === 0 ? chunk : Buffer.concat([this.buf, chunk]);
     const out: LspFrame[] = [];
+    if (this.passRemaining > 0) {
+      const n = Math.min(this.passRemaining, chunk.length);
+      out.push({ raw: chunk.subarray(0, n), msg: undefined, partial: true });
+      this.passRemaining -= n;
+      chunk = chunk.subarray(n);
+      if (chunk.length === 0) {
+        return out;
+      }
+    }
+    this.buf = this.buf.length === 0 ? chunk : Buffer.concat([this.buf, chunk]);
     for (;;) {
       const headerEnd = this.buf.indexOf("\r\n\r\n");
       if (headerEnd < 0) {
+        if (this.buf.length > MAX_HEADER_BYTES) {
+          out.push({ raw: this.buf, msg: undefined });
+          this.buf = Buffer.alloc(0);
+        }
         return out;
       }
       const header = this.buf.subarray(0, headerEnd).toString("latin1");
@@ -48,18 +71,26 @@ export class LspFramer {
       }
       const length = Number(m[1]);
       const end = headerEnd + 4 + length;
+      if (length > MAX_PARSE_BYTES) {
+        const have = Math.min(this.buf.length, end);
+        out.push({ raw: this.buf.subarray(0, have), msg: undefined, partial: true });
+        this.passRemaining = end - have;
+        this.buf = this.buf.subarray(have);
+        if (this.passRemaining > 0) {
+          return out;
+        }
+        continue;
+      }
       if (this.buf.length < end) {
         return out;
       }
       const raw = this.buf.subarray(0, end);
       let msg: LspMessage | undefined;
-      if (length <= MAX_PARSE_BYTES) {
-        try {
-          const parsed: unknown = JSON.parse(raw.subarray(headerEnd + 4).toString("utf8"));
-          msg = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as LspMessage) : undefined;
-        } catch {
-          msg = undefined;
-        }
+      try {
+        const parsed: unknown = JSON.parse(raw.subarray(headerEnd + 4).toString("utf8"));
+        msg = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as LspMessage) : undefined;
+      } catch {
+        msg = undefined;
       }
       out.push({ raw, msg });
       this.buf = this.buf.subarray(end);
@@ -196,11 +227,17 @@ export class GateLogic {
         // Keep the order: what was held goes first.
         return { send: [...this.release(), frame.raw], holdStarted: false };
       }
-      if (typeof method === "string") {
+      if (frame.partial) {
+        // Too big to hold (it would have to be buffered whole): end the hold here so the order is kept. A
+        // first lookup after it may be answered before the projects loaded; a file over 8 MB is rare.
+        return { send: [...this.release(), frame.raw], holdStarted: false };
+      }
+      if (typeof method === "string" || frame.msg === undefined) {
+        // Requests and notifications, and anything unreadable: held, so nothing overtakes what came earlier.
         this.held.push(frame.raw);
         return { send: [], holdStarted: false };
       }
-      // A reply to Roslyn's own request, or something unreadable: never held.
+      // A reply to Roslyn's own request: never held, Roslyn waits for it before loading.
       return { send: [frame.raw], holdStarted: false };
     }
     if (this.stateNow === "open" && method === "initialized") {
@@ -215,7 +252,7 @@ export class GateLogic {
     return frame.msg?.method === "workspace/projectInitializationComplete" ? this.release() : [];
   }
 
-  /** End the hold (the notification, the cap, or shutdown) and hand back what was held, in order. */
+  /** End the hold (the notification, the cap, shutdown, or an oversized frame) and hand back what was held, in order. */
   release(): Buffer[] {
     if (this.stateNow === "released") {
       return [];

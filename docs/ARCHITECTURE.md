@@ -67,7 +67,9 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 ├─ lspConfig.ts          the engine's `.kiro/settings/lsp.json`: the C# entry, and the plan to create a file or add C# to one, keeping its other languages (pure)
 ├─ lspCheck.ts           the prerequisite check for the C# language server (C# extension, its Roslyn, .NET SDK, a solution) with injected commands (pure)
 ├─ roslynLauncher.ts     where the C# extension keeps Roslyn, minimum versions, the `kiro-roslyn` launcher text and the gate config (pure)
-├─ roslynGate.ts         the gate's LSP framing, hold logic and the sorting of references replies (pure)
+├─ roslynGate.ts         the gate's LSP framing (bounded memory), hold logic and the sorting of references replies (pure)
+├─ csharpSetupPlan.ts    what one run of the C# setup writes, and the one question that lists it (pure)
+├─ fsListDir.ts          lists a folder for the project search; no vscode, the gate bundles it
 ├─ roslynGateMain.ts     the gate program the engine starts as `kiro-roslyn`: starts Roslyn, relays stdio (bundled to dist/roslynGate.js)
 ├─ diagnosticsTool.ts    the answer to the engine's get_diagnostics tool: path checks, per-file diagnostics, caps (pure)
 ├─ steeringFile.ts       the steering file the C# setup writes: use the code tool's results, check changes, then build (pure)
@@ -434,6 +436,42 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   skill was not used because the model loads one only when it judges it
   relevant. The file is worded "if you have the get_diagnostics tool" so it is
   true with diagnostics off and in other clients.
+- How the engine runs a language server (read in the 2.24.1 bundle):
+  `isBinaryAvailable` checks the command with `which` (`where.exe` on
+  Windows), then `spawn(command, args, { cwd: workspaceRoot, detached:
+  platform !== "win32" })` with no shell, where `workspaceRoot` is the chat's
+  folder. It stops one with `shutdown`, `exit`, then `process.kill()`, also
+  from a `process.on("exit")` handler. Node's `spawn` without a shell on
+  Windows finds only `.exe`/`.com` programs and refuses `.cmd` files, so
+  `where.exe` would find `kiro-roslyn.cmd` and the start would fail; the
+  Windows `lsp.json` entry is `cmd /d /c kiro-roslyn` (`csharpPreset`).
+  `roslynGate.process.test.ts` starts the real launcher exactly this way in
+  front of a fake Roslyn, also in the Windows CI job.
+- The gate, probed against Roslyn 5.14 with no engine: a project with broken
+  XML still gets `workspace/projectInitializationComplete` (1.0 s, after an
+  error in `window/logMessage`), and one with a missing package after 1.8 s,
+  so a failed load does not stall the first lookup; the 45 s cap is for a
+  Roslyn that hangs, and then the gate writes a line to stderr (the engine
+  logs it). SIGTERM to the gate leaves nothing behind (Roslyn and its `dotnet`
+  BuildHost exit). After `shutdown` and `exit` Roslyn replies but keeps
+  running while its stdin is open, so the gate ends Roslyn's stdin on `exit`
+  and kills it after 5 s. It exits on Roslyn's `close` (stdout read to the
+  end). Frames over 8 MB are streamed through, not buffered, and end the hold
+  so the order is kept; unreadable frames are held with the rest.
+- Multi-root: every chat runs in the window's first folder (`workspaceCwd`,
+  `terminalChat.cwd`), so the startup advice and the auto settings look there.
+  The setup command can set up any folder; only the first one's chats use it.
+- Renames: the code tool's `rename_symbol` vs `semantic_rename` (verified
+  live, kiro-cli 2.24.1, a copy of Altimeter, `ClassOfService` to
+  `CabinClass`, `semantic_rename` backed by Roslyn through the gate in place
+  of VS Code's provider). Both made the same 46 edits on the same lines in 11
+  files, and the solution built. `rename_symbol` asks one approval titled
+  "Code Intelligence" with no word of what changes, then writes the files
+  itself; in Supervised mode (autopilot `off`) no "Review changes" follows, so
+  the change can't be rejected. `semantic_rename` showed Kiro Chat's card with
+  the files and counts, then the engine's "Review changes"; Reject put all 11
+  files back. So the steering file sends renames to `semantic_rename`. In the
+  engine's default autopilot `on`, neither has a review step.
 - Folder defaults (Kiro Chat's own rule, `folderDefaults.ts` and
   `config.ts` `featureOn`): `shareDiagnostics`, `semanticRename` and
   `codeIntelligence` are `auto`/`on`/`off` (old `true`/`false` read as
@@ -503,7 +541,7 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   requests (until the reply or a `$/cancelRequest`) and sorts that reply by
   uri, line and column; any other shape passes unchanged. Extra fields would
   be useless: the engine keeps only the path and range. The engine starts it
-  as `kiro-roslyn`: a shell script (`.cmd` on Windows, not yet tried) in Kiro
+  as `kiro-roslyn`: a shell script (`.cmd` on Windows, run through `cmd`) in Kiro
   Chat's global storage `bin` folder that runs `dist/roslynGate.js` with VS
   Code's own program (`process.execPath`, `ELECTRON_RUN_AS_NODE=1`) and a JSON
   config with Roslyn's path and the `dotnet`. `extension.ts` rewrites both at

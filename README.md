@@ -86,7 +86,11 @@ slash commands use v3-only ACP methods.
   steering file `.kiro/steering/kiro-cli-chat-extension.md` (what the engine tells the
   agent about these tools in every chat). An existing `lsp.json` keeps its
   other languages; C# is added and the file saved. An existing steering file
-  is never replaced. See [Chat tabs](docs/guide/chat-tabs.md).
+  is never replaced.
+- Diagnostics, Rename symbols and Code intelligence are on by default in a
+  trusted folder with a C# solution or project, and off elsewhere. Changing
+  one with its ⚙ checkbox saves `on` or `off` in that folder's
+  `.vscode/settings.json`, which is often committed: check your diff. See [Chat tabs](docs/guide/chat-tabs.md).
 - For remote access only: [Tailscale](https://tailscale.com), free for personal
   use, installed and logged in on this computer and on the phone, in the same
   tailnet, with HTTPS Certificates turned on. See

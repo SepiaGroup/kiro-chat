@@ -4,6 +4,7 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
+import { fsListDir } from "./fsListDir";
 import { ChatViewProvider } from "./chatViewProvider";
 import {
   adviseBackgroundAnalysis,
@@ -14,14 +15,17 @@ import {
   trackActiveEditor,
   writeExtSetting,
 } from "./config";
-import { CSHARP_PRESET, planLspWrite } from "./lspConfig";
+import { csharpPreset, planLspWrite } from "./lspConfig";
 import { STEERING_RELATIVE, steeringText } from "./steeringFile";
+import { LSP_JSON_RELATIVE, planCSharpSetup } from "./csharpSetupPlan";
 import { checkCSharpSetup, csharpSetupNotice, DOTNET_DOWNLOAD_URL, type CommandResult } from "./lspCheck";
 import {
   buildGateConfig,
   CSHARP_EXTENSION_ID,
+  LAUNCHER_COMMAND,
   launcherFile,
   MIN_CSHARP_EXTENSION_VERSION,
+  parseGateConfig,
   roslynServerPath,
   runtimeVersionFrom,
   versionAtLeast,
@@ -30,6 +34,9 @@ import { RemoteController } from "./remote/remoteController";
 import { shortcutLabel } from "./shortcut";
 import { TerminalChat } from "./terminal/terminalChat";
 import { TerminalChats } from "./terminal/terminalRemote";
+
+/** The lsp.json entry for this machine (Windows runs the launcher through cmd). */
+const CSHARP_PRESET = csharpPreset(process.platform === "win32");
 
 export function activate(context: vscode.ExtensionContext): void {
   // `log: true` also persists the channel to the extension's log folder, which
@@ -41,7 +48,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const provider = new ChatViewProvider(context, output);
   let reloadAdvised = false;
 
-  // The folder the chats run in (the window's first folder): the auto settings are on there if it is a C# folder.
+  // The folder the chats run in: every chat tab and terminal chat runs in the window's first folder
+  // (`workspaceCwd` in chatSession.ts, `cwd` in terminalChat.ts), so that is the folder the advice checks.
   const chatFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 
   // Diagnostics for closed files need the C# extension to analyze the whole solution; say so once.
@@ -217,7 +225,10 @@ function registerTerminalChat(context: vscode.ExtensionContext, output: vscode.O
 /** Runs a program (no shell) and never throws; a program that is missing or slow gives `ok: false`. */
 function runProgram(command: string, args: string[], env?: Record<string, string>): Promise<CommandResult> {
   return new Promise((resolve) => {
-    execFile(command, args, { timeout: 20000, windowsHide: true, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
+    // The extension host runs with ELECTRON_RUN_AS_NODE; the gate removes it for Roslyn, so the check does too.
+    const base = { ...process.env };
+    delete base.ELECTRON_RUN_AS_NODE;
+    execFile(command, args, { timeout: 20000, windowsHide: true, env: { ...base, ...env } }, (err, stdout, stderr) => {
       resolve({ ok: !err, output: `${stdout}${stderr}` });
     });
   });
@@ -273,17 +284,41 @@ async function findDotnet(extensionPath: string, requester: string): Promise<str
 
 let dotnetLookup: Promise<string | undefined> = Promise.resolve(undefined);
 let launcherRun = 0;
+/** What the launcher was last written for; an extension change that leaves it the same rewrites nothing. */
+let launcherKey: string | undefined;
+
+/**
+ * Write a file whole or not at all: a gate starting while the config is rewritten must never read half of it.
+ * Rename over the old file; if that fails (on Windows a file in use can't be replaced), write it in place.
+ */
+function writeAtomic(file: string, text: string, mode?: number): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
+  try {
+    fs.renameSync(tmp, file);
+  } catch {
+    fs.rmSync(tmp, { force: true });
+    fs.writeFileSync(file, text, mode === undefined ? undefined : { mode });
+  }
+}
 
 /**
  * Writes the `kiro-roslyn` launcher and the gate's config into Kiro Chat's storage and tells the chats to put
  * that folder first on the engine's PATH. Without a usable C# extension there is no launcher, and lsp.json's
- * `kiro-roslyn` then gives the engine's "not installed" answer (no hang).
+ * `kiro-roslyn` then gives the engine's "not installed" answer (no hang). Runs at activation and on every
+ * extension change; it does nothing when the C# extension, Roslyn and Kiro Chat's paths are unchanged.
  */
 function prepareCSharpLauncher(context: vscode.ExtensionContext, output: vscode.OutputChannel): void {
-  const run = ++launcherRun;
   const windows = process.platform === "win32";
   const ext = csharpExtension();
   const server = ext && versionAtLeast(ext.version, MIN_CSHARP_EXTENSION_VERSION) ? roslynServerPath(ext.path, windows, fs.existsSync) : undefined;
+  const gate = context.asAbsolutePath(path.join("dist", "roslynGate.js"));
+  const key = JSON.stringify([ext?.version, ext?.path, server, process.execPath, gate]);
+  if (key === launcherKey) {
+    return;
+  }
+  launcherKey = key;
+  const run = ++launcherRun;
   if (!ext || !server) {
     setCSharpLauncherDir(undefined);
     dotnetLookup = Promise.resolve(undefined);
@@ -291,38 +326,60 @@ function prepareCSharpLauncher(context: vscode.ExtensionContext, output: vscode.
   }
   const storage = context.globalStorageUri.fsPath;
   const dir = path.join(storage, "bin");
+  if (dir.includes(path.delimiter)) {
+    // The engine's PATH would split it in two, so the launcher could not be found.
+    output.appendLine(`[lsp] cannot use the C# launcher: its folder has a "${path.delimiter}" in its path (${dir}).`);
+    setCSharpLauncherDir(undefined);
+    dotnetLookup = Promise.resolve(undefined);
+    return;
+  }
   const configFile = path.join(storage, "roslyn-gate.json");
-  const launcher = launcherFile(windows, { node: process.execPath, gate: context.asAbsolutePath(path.join("dist", "roslynGate.js")), config: configFile });
+  const launcher = launcherFile(windows, { node: process.execPath, gate, config: configFile });
   if (!launcher) {
     output.appendLine(`[lsp] cannot write the C# launcher: a path has a character the ${windows ? "cmd" : "shell"} script cannot quote (${storage}).`);
     setCSharpLauncherDir(undefined);
+    dotnetLookup = Promise.resolve(undefined);
     return;
   }
+  // Until the .NET lookup answers, keep the `dotnet` of the last config for the same Roslyn, so a chat that
+  // starts meanwhile gets the same DOTNET_ROOT as before. Only the very first run has none for a moment;
+  // Roslyn then finds .NET itself, as it does when the .NET Install Tool finds none.
+  let previous: string | undefined;
+  try {
+    const old = parseGateConfig(fs.readFileSync(configFile, "utf8"));
+    previous = old?.server === server && old.dotnet && fs.existsSync(old.dotnet) ? old.dotnet : undefined;
+  } catch {
+    previous = undefined;
+  }
   const writeConfig = (dotnet: string | undefined): void => {
-    fs.writeFileSync(configFile, buildGateConfig(dotnet ? { server, dotnet } : { server }));
+    writeAtomic(configFile, buildGateConfig(dotnet ? { server, dotnet } : { server }));
   };
   try {
     fs.mkdirSync(dir, { recursive: true });
-    writeConfig(undefined);
+    writeConfig(previous);
     const file = path.join(dir, launcher.name);
-    fs.writeFileSync(file, launcher.text, { mode: 0o755 });
+    writeAtomic(file, launcher.text, 0o755);
     fs.chmodSync(file, 0o755);
   } catch (err) {
     output.appendLine(`[lsp] cannot write the C# launcher (${err instanceof Error ? err.message : String(err)}).`);
     setCSharpLauncherDir(undefined);
+    launcherKey = undefined;
     return;
   }
   setCSharpLauncherDir(dir);
   output.appendLine(`[lsp] C# launcher ready: ${path.join(dir, launcher.name)} runs ${server}`);
   dotnetLookup = findDotnet(ext.path, context.extension.id).then((dotnet) => {
-    if (dotnet && run === launcherRun) {
+    if (run !== launcherRun) {
+      return dotnet;
+    }
+    if (dotnet !== previous) {
       try {
         writeConfig(dotnet);
-        output.appendLine(`[lsp] Roslyn uses .NET from ${dotnet}`);
       } catch {
-        // The first config (no DOTNET_ROOT) stays; Roslyn then looks for .NET itself.
+        // The config written above stays.
       }
     }
+    output.appendLine(dotnet ? `[lsp] Roslyn uses .NET from ${dotnet}` : "[lsp] The .NET Install Tool found no .NET; Roslyn looks for it itself.");
     return dotnet;
   });
 }
@@ -330,13 +387,7 @@ function prepareCSharpLauncher(context: vscode.ExtensionContext, output: vscode.
 async function runCSharpCheck(root: string): ReturnType<typeof checkCSharpSetup> {
   return checkCSharpSetup({
     run: runProgram,
-    listDir: (dir) => {
-      try {
-        return fs.readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, isDir: e.isDirectory() }));
-      } catch {
-        return [];
-      }
-    },
+    listDir: fsListDir,
     fileExists: (file) => fs.existsSync(file),
     csharpExtension: csharpExtension(),
     dotnet: await dotnetLookup,
@@ -360,6 +411,8 @@ function readLspJson(root: string): string | undefined {
  */
 let csharpAdvised = false;
 async function adviseCSharpSetup(output: vscode.OutputChannel, justTurnedOn: boolean): Promise<void> {
+  // The chats' folder (see `chatFolder` in activate): a C# project in a later folder of a multi-root window is
+  // not where any chat runs.
   const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (!root || (csharpAdvised && !justTurnedOn)) {
     return;
@@ -448,27 +501,20 @@ async function setUpCSharpLsp(output: vscode.OutputChannel): Promise<void> {
     return;
   }
 
-  const file = path.join(root, ".kiro", "settings", "lsp.json");
+  const file = path.join(root, ...LSP_JSON_RELATIVE.split("/"));
   const steeringFile = path.join(root, STEERING_RELATIVE);
-  const plan = planLspWrite(readLspJson(root), CSHARP_PRESET);
-  const writeSteering = !fs.existsSync(steeringFile);
-
-  // One question for everything this run writes.
-  const changes = [
-    ...(plan.kind === "create"
-      ? [`Write .kiro/settings/lsp.json, so the Kiro engine starts "${CSHARP_PRESET.command}" for C# files: Roslyn from the C# extension, through Kiro Chat.`]
-      : []),
-    ...(plan.kind === "update"
-      ? [`Add C# to .kiro/settings/lsp.json (the languages already in it stay as they are), so the Kiro engine starts "${CSHARP_PRESET.command}" for C# files: Roslyn from the C# extension, through Kiro Chat.`]
-      : []),
-    ...(writeSteering
-      ? [`Write ${STEERING_RELATIVE.split(path.sep).join("/")}, a steering file the engine gives the agent in every chat: use the code tool's C# results as they are, without a text search to check them, and check changed files with get_diagnostics before building. You can edit or delete it.`]
-      : []),
-  ];
-  if (changes.length > 0) {
+  const setup = planCSharpSetup({
+    folderName: folder.name,
+    lsp: planLspWrite(readLspJson(root), CSHARP_PRESET),
+    command: LAUNCHER_COMMAND,
+    steeringRelative: STEERING_RELATIVE.split(path.sep).join("/"),
+    steeringPresent: fs.existsSync(steeringFile),
+    steeringText: steeringText(),
+  });
+  if (setup.question) {
     const ok = await vscode.window.showWarningMessage(
-      `Set up the C# tools in ${folder.name}?`,
-      { modal: true, detail: changes.map((c) => `• ${c}`).join("\n\n") },
+      setup.question.title,
+      { modal: true, detail: setup.question.lines.map((l) => `• ${l}`).join("\n\n") },
       "Set Up"
     );
     if (ok !== "Set Up") {
@@ -476,54 +522,54 @@ async function setUpCSharpLsp(output: vscode.OutputChannel): Promise<void> {
     }
   }
 
-  if (plan.kind === "update") {
-    // Unsaved edits in an open editor would be lost or clash with the change on disk.
-    if (vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && path.resolve(d.uri.fsPath) === path.resolve(file))) {
-      void vscode.window.showWarningMessage("lsp.json has unsaved changes. Save or undo them, then run this command again. Nothing was changed.");
-      return;
+  for (const step of setup.steps) {
+    if (step.kind === "updateLsp") {
+      // Unsaved edits in an open editor would be lost or clash with the change on disk.
+      if (vscode.workspace.textDocuments.some((d) => d.isDirty && d.uri.scheme === "file" && path.resolve(d.uri.fsPath) === path.resolve(file))) {
+        void vscode.window.showWarningMessage("lsp.json has unsaved changes. Save or undo them, then run this command again. Nothing was changed.");
+        return;
+      }
+      // Read again: the file may have changed while the question was open.
+      const fresh = planLspWrite(readLspJson(root), CSHARP_PRESET);
+      if (fresh.kind !== "update") {
+        void vscode.window.showWarningMessage("lsp.json changed while you were asked. Run this command again. Nothing was changed.");
+        return;
+      }
+      try {
+        fs.writeFileSync(file, fresh.text);
+      } catch (err) {
+        void vscode.window.showErrorMessage(`Could not update ${LSP_JSON_RELATIVE} (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`);
+        return;
+      }
+      output.appendLine(`[lsp setup] added csharp to ${file}`);
+    } else if (step.kind === "createLsp") {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        // `wx`: fail instead of replacing a file that appeared since we looked.
+        fs.writeFileSync(file, step.text, { flag: "wx" });
+      } catch (err) {
+        void vscode.window.showErrorMessage(`Could not write ${LSP_JSON_RELATIVE} (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`);
+        return;
+      }
+      output.appendLine(`[lsp setup] wrote ${file}`);
+    } else if (step.kind === "writeSteering") {
+      try {
+        fs.mkdirSync(path.dirname(steeringFile), { recursive: true });
+        // `wx`: never replace a steering file the user has, even one that appeared since we looked.
+        fs.writeFileSync(steeringFile, step.text, { flag: "wx" });
+        output.appendLine(`[lsp setup] wrote ${steeringFile}`);
+      } catch (err) {
+        void vscode.window.showErrorMessage(`Could not write ${STEERING_RELATIVE} (${err instanceof Error ? err.message : String(err)}).`);
+      }
     }
-    // Read again: the file may have changed while the question was open.
-    const fresh = planLspWrite(readLspJson(root), CSHARP_PRESET);
-    if (fresh.kind !== "update") {
-      void vscode.window.showWarningMessage("lsp.json changed while you were asked. Run this command again. Nothing was changed.");
-      return;
-    }
-    try {
-      fs.writeFileSync(file, fresh.text);
-    } catch (err) {
-      void vscode.window.showErrorMessage(`Could not update .kiro/settings/lsp.json (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`);
-      return;
-    }
-    output.appendLine(`[lsp setup] added csharp to ${file}`);
   }
-  if (plan.kind === "create") {
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      // `wx`: fail instead of replacing a file that appeared since we looked.
-      fs.writeFileSync(file, plan.text, { flag: "wx" });
-    } catch (err) {
-      void vscode.window.showErrorMessage(`Could not write .kiro/settings/lsp.json (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`);
-      return;
-    }
-    output.appendLine(`[lsp setup] wrote ${file}`);
-  }
-  if (writeSteering) {
-    try {
-      fs.mkdirSync(path.dirname(steeringFile), { recursive: true });
-      // `wx`: never replace a steering file the user has, even one that appeared since we looked.
-      fs.writeFileSync(steeringFile, steeringText(), { flag: "wx" });
-      output.appendLine(`[lsp setup] wrote ${steeringFile}`);
-    } catch (err) {
-      void vscode.window.showErrorMessage(`Could not write ${STEERING_RELATIVE} (${err instanceof Error ? err.message : String(err)}).`);
-    }
-  }
-
-  if (plan.kind === "merge") {
-    // Not safe to change by code: open the real file and hand over the entry to paste.
-    await vscode.env.clipboard.writeText(plan.snippet);
+  const paste = setup.steps.find((st) => st.kind === "pasteLsp");
+  if (paste?.kind === "pasteLsp") {
+    // Not safe to change by code: open the real file and hand over the entry to paste (the user agreed above).
+    await vscode.env.clipboard.writeText(paste.snippet);
     await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
     void vscode.window.showInformationMessage(
-      `${plan.reason} Kiro Chat did not change it. The C# entry is on the clipboard: paste it into "languages" in lsp.json and save, then turn on "Code intelligence" in the chat settings.`
+      `The C# entry is on the clipboard: paste it into "languages" in lsp.json and save, then turn on "Code intelligence" in the chat settings.`
     );
     return;
   }

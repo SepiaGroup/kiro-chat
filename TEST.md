@@ -223,7 +223,7 @@ Needs a C# folder with a `.sln`, `.slnx` or `.csproj`, the .NET SDK and the C# e
 - [ ] First lookup in a new chat on a multi-project solution: ask for the references of a type used in several projects as the very first prompt. The answer includes the uses in every project (compare with a text search), and comes after a few seconds, not 45. In the tool card's output the references are grouped by file, in line order.
 - [ ] A chat in a folder without any project (Code intelligence set to `on`): a lookup in a `.cs` file answers at once, with no 45-second wait.
 - [ ] `.kiro/settings/lsp.json` holds `"command": "kiro-roslyn"` and no paths from your machine. The kiro-cli terminal in that folder says `kiro-roslyn` is not installed and does not hang.
-- [ ] Windows: the same lookups work in a chat tab (the engine starts `kiro-roslyn.cmd`). If not, note the engine's error from the tool card.
+- [ ] Windows: the setup writes `"command": "cmd", "args": ["/d", "/c", "kiro-roslyn"]` in `lsp.json`. The same lookups work in a chat tab. After closing the chat, Task Manager shows no `Microsoft.CodeAnalysis.LanguageServer` started by it (VS Code's own stays). If a lookup fails, note the engine's error from the tool card.
 - [ ] Turning the setting on with a chat open shows the reload prompt; after a reload the same chat has the tool.
 - [ ] Setting off: `/code` says code intelligence is not enabled.
 - [ ] In an untrusted folder (Restricted Mode): the tool is not offered even when the setting is on.
