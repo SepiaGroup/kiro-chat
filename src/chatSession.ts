@@ -4,7 +4,7 @@
 import * as vscode from "vscode";
 import { AcpClient } from "./acpClient";
 import { OneShotRunner } from "./oneShotRunner";
-import { diagnosticsSourceFor, editorContextFor, extSettings, readConfig, renameSourceFor, writeExtSetting } from "./config";
+import { codeIntelligenceEnabled, diagnosticsSourceFor, editorContextFor, enginePathFirst, extSettings, readConfig, renameSourceFor, writeExtSetting } from "./config";
 import { validateExtSetting } from "./extSettings";
 import {
   checkAuth,
@@ -370,7 +370,7 @@ export class ChatSession implements RemoteChat {
 
   /** Tell the desktop page the extension's settings (its Settings checkboxes). Not recorded: remote pages never see it. */
   pushExtSettings(): void {
-    this.targets.postToDesktop({ type: "extSettings", settings: extSettings() });
+    this.targets.postToDesktop({ type: "extSettings", settings: extSettings(this.workspaceCwd()) });
   }
 
   // --- RemoteChat: what remote access needs from a chat ---
@@ -436,7 +436,7 @@ export class ChatSession implements RemoteChat {
         // The extension's own settings: the desktop page only (remotePolicy refuses it for a device).
         const change = origin.kind === "desktop" ? validateExtSetting(msg.key, msg.value) : undefined;
         if (change) {
-          await writeExtSetting(change).catch((e) => this.log(`[settings] ${change.key} not saved: ${errorMessage(e)}`));
+          await writeExtSetting(change, this.workspaceCwd()).catch((e) => this.log(`[settings] ${change.key} not saved: ${errorMessage(e)}`));
         }
         this.pushExtSettings(); // also puts the checkbox back if the change was refused or failed
         return;
@@ -819,6 +819,8 @@ export class ChatSession implements RemoteChat {
           editorContext: editorContextFor(cwd),
           diagnostics: diagnosticsSourceFor(cwd),
           rename: renameSourceFor(cwd),
+          codeIntelligence: () => codeIntelligenceEnabled(cwd),
+          pathFirst: () => enginePathFirst(cwd),
         });
         this.wireClient(client);
         try {

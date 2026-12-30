@@ -3,7 +3,6 @@
 // stdout = JSON-RPC; stderr = logs. Node-only (child_process); no vscode import.
 
 import { DiagnosticsSource, isGeneratedPath, NO_DIAGNOSTICS_TEXT, NOT_FINAL_TEXT, STILL_ANALYZING } from "./diagnosticsContext";
-import { agentHintNotice, agentHintText, HINT_URI } from "./diagnosticsHint";
 import { requestedPaths } from "./diagnosticsTool";
 import { checkRenamePlan, parseRenameRequest, renameApproval, renameQuestion, renameRefusal, renameResult, RenameSource } from "./renameTool";
 import { EditedFiles } from "./editedFiles";
@@ -46,6 +45,16 @@ export interface AcpClientOptions {
    * `semantic_rename` tool. Leave out to not offer the tool.
    */
   rename?: RenameSource;
+  /**
+   * Whether to turn on the engine's Code Intelligence tool (language servers it
+   * starts itself, from `.kiro/settings/lsp.json`). Asked once, at the start.
+   */
+  codeIntelligence?: () => boolean;
+  /**
+   * Folders put first on the engine's PATH, so the language servers named in `lsp.json` are found there
+   * (the C# extension's own Roslyn). Read once, when the engine starts.
+   */
+  pathFirst?: () => string[];
   /** Override the wait for a language server after the agent edits files (tests). */
   diagnosticsWaitMs?: { minMs: number; quietMs: number; maxMs: number; slowAfterMs: number };
 }
@@ -110,8 +119,6 @@ export class AcpClient extends EventEmitter {
   private readonly edited: EditedFiles;
   /** The engine was told at start that this client answers get_diagnostics (the setting was on then). */
   private toolOffered = false;
-  /** The note telling the agent to check its changes and build was sent in this chat. */
-  private hintSent = false;
   /** Approvals this client made itself (a rename, before it is applied), by id: answered through `respondToApproval` like the engine's. */
   private readonly localApprovals = new Map<RpcId, (a: { allowed: boolean; reason?: string; cancelled?: boolean }) => void>();
   private renameSeq = 0;
@@ -176,7 +183,7 @@ export class AcpClient extends EventEmitter {
 
     this.child = spawn(this.opts.cliPath, args, {
       cwd: this.opts.cwd,
-      env: sanitizedEnv(),
+      env: sanitizedEnv(process.env, process.platform, this.opts.pathFirst?.() ?? []),
       stdio: ["pipe", "pipe", "pipe"],
     }) as ChildProcessWithoutNullStreams;
 
@@ -229,6 +236,9 @@ export class AcpClient extends EventEmitter {
             ...(this.toolOffered ? { clientToolGetDiagnostics: true } : {}),
             // Same for the rename tool: the engine offers it only when told here, once, at the start.
             ...(this.opts.rename?.enabled() ? { clientToolSemanticRename: true } : {}),
+            // The engine's own session settings travel in the same place (verified: without this the
+            // Code Intelligence tool is not offered and `/code` says it is not enabled).
+            ...(this.opts.codeIntelligence?.() ? { settings: { codeIntelligence: { enabled: true } } } : {}),
           },
         },
       },
@@ -532,13 +542,6 @@ export class AcpClient extends EventEmitter {
       } finally {
         this.promptWaiting = false;
       }
-    }
-    // Once per chat: without it the agent neither checks its changes nor builds. After the wait, so a
-    // prompt cancelled there (never sent) doesn't use it up.
-    if (!this.hintSent && source.agentHint()) {
-      this.hintSent = true;
-      prompt.push({ type: "resource", resource: { uri: HINT_URI, mimeType: "text/plain", text: agentHintText(this.toolOffered) } });
-      this.emit("event", { kind: "notice", text: agentHintNotice(this.toolOffered) } as ChatEvent);
     }
     const report = source.report(this.edited.list());
     let text = report.text;

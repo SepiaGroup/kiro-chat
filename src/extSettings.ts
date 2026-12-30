@@ -2,7 +2,7 @@
 // /diagnostics), and the check of what a webview posts. Pure. An allow-list:
 // a key that is not here can't be written, whatever the page sends.
 
-export const BOOLEAN_KEYS = ["shareDiagnostics", "diagnosticsIncludeWarnings", "diagnosticsIncludeSource", "semanticRename"] as const;
+export const BOOLEAN_KEYS = ["shareDiagnostics", "diagnosticsIncludeWarnings", "diagnosticsIncludeSource", "semanticRename", "codeIntelligence"] as const;
 export type BooleanKey = (typeof BOOLEAN_KEYS)[number];
 
 /** Which files' diagnostics are sent: every file in the chat's folder, or only the files open in the editor. */
@@ -11,7 +11,11 @@ export type DiagnosticsScope = (typeof DIAGNOSTICS_SCOPES)[number];
 
 export type ExtSettingKey = BooleanKey | "diagnosticsScope";
 export type ExtSettingChange = { key: BooleanKey; value: boolean } | { key: "diagnosticsScope"; value: DiagnosticsScope };
-export type ExtSettings = Record<BooleanKey, boolean> & { diagnosticsScope: DiagnosticsScope };
+export type ExtSettings = Record<BooleanKey, boolean> & {
+  diagnosticsScope: DiagnosticsScope;
+  /** The chat folder's C# solution or project (relative), if any: the auto settings are on there by default. */
+  csharpProject?: string;
+};
 
 /** The key and value of a `setExtSetting` message, or undefined when it is not an allowed setting with a valid value. */
 export function validateExtSetting(key: unknown, value: unknown): ExtSettingChange | undefined {

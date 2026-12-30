@@ -67,8 +67,6 @@ export interface DiagnosticsReport {
 export interface DiagnosticsSource {
   /** The setting is on. Read at each prompt, so a change applies at once. */
   enabled(): boolean;
-  /** The setting that lets the client tell the agent, once per chat, to check its changes and build. */
-  agentHint(): boolean;
   /** The report for the files open now and `edited` (absolute paths). */
   report(edited: string[]): DiagnosticsReport;
   /** The answer to the engine's get_diagnostics tool for these paths (as the agent wrote them). */
@@ -268,10 +266,10 @@ export function buildDiagnosticsReport(
 }
 
 /** The settings as `/diagnostics` shows them. */
-export function describeSettings(enabled: boolean, s: DiagnosticsSettings, agentHint: boolean): string[] {
+export function describeSettings(enabled: boolean, s: DiagnosticsSettings): string[] {
   const onOff = (b: boolean): string => (b ? "on" : "off");
   return [
     `Diagnostics for the agent: ${onOff(enabled)}`,
-    `  scope: ${s.scope === "open" ? "open files only" : "whole folder"}   warnings: ${onOff(s.warnings)}   source lines: ${onOff(s.includeSource)}   sources: ${s.sources.length ? s.sources.join(", ") : "all"}   agent note: ${onOff(agentHint)}`,
+    `  scope: ${s.scope === "open" ? "open files only" : "whole folder"}   warnings: ${onOff(s.warnings)}   source lines: ${onOff(s.includeSource)}   sources: ${s.sources.length ? s.sources.join(", ") : "all"}`,
   ];
 }

@@ -161,13 +161,21 @@ export function runCli(
  * `process.env` is a plain object, and on Windows its variable is named `Path`,
  * so the PATH key is found without regard to case and keeps its own name.
  */
-export function sanitizedEnv(base: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+export function sanitizedEnv(
+  base: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  first: string[] = []
+): NodeJS.ProcessEnv {
   const sep = platform === "win32" ? ";" : ":";
   const env = { ...base };
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-  env[key] = (env[key] ?? "")
+  // `first` goes before the rest (folders of programs the engine must find, e.g. a language server); a folder
+  // with the separator in its name would split into two, so it is left out.
+  const extra = first.filter((d) => d !== "" && !d.includes(sep));
+  const rest = (env[key] ?? "")
     .split(sep)
     .filter((seg) => !/Kiro( CLI)?\.app\/Contents/i.test(seg))
     .join(sep);
+  env[key] = [...extra, ...(rest ? [rest] : [])].join(sep);
   return env;
 }

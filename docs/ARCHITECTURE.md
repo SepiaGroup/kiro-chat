@@ -63,8 +63,14 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 ├─ quietWait.ts      wait for change events to go quiet, with a floor, a ceiling and a "slow" callback (pure)
 ├─ extSettings.ts    the extension settings a chat may change (allow-list, validation) and the `/diagnostics` argument parser (pure)
 ├─ renameTool.ts         the semantic_rename request: validation, finding the symbol, plan checks, the approval card, the answer (pure)
+├─ folderDefaults.ts     auto/on/off for the settings that default to on in C# folders, and how a value resolves (pure)
+├─ lspConfig.ts          the engine's `.kiro/settings/lsp.json`: the C# entry, and the plan to create a file or add C# to one, keeping its other languages (pure)
+├─ lspCheck.ts           the prerequisite check for the C# language server (C# extension, its Roslyn, .NET SDK, a solution) with injected commands (pure)
+├─ roslynLauncher.ts     where the C# extension keeps Roslyn, minimum versions, the `kiro-roslyn` launcher text and the gate config (pure)
+├─ roslynGate.ts         the gate's LSP framing, hold logic and the sorting of references replies (pure)
+├─ roslynGateMain.ts     the gate program the engine starts as `kiro-roslyn`: starts Roslyn, relays stdio (bundled to dist/roslynGate.js)
 ├─ diagnosticsTool.ts    the answer to the engine's get_diagnostics tool: path checks, per-file diagnostics, caps (pure)
-├─ diagnosticsHint.ts    the once-per-chat note that tells the agent to check its changes and build (pure)
+├─ steeringFile.ts       the steering file the C# setup writes: use the code tool's results, check changes, then build (pure)
 ├─ diagnosticsAdvice.ts  what to tell a C# user whose background analysis covers only open files (pure)
 ├─ fileMentions.ts   `@file:path` → <attached_file> text in the prompt
 ├─ eventMapper.ts    engine updates → normalized ChatEvent (types.ts)
@@ -412,14 +418,100 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   Without the word "first" the order varied (one chat built, then checked).
   With the note saying to check first and only then build, 5 of 5 runs did
   (3 creating a project, 2 editing one). A check takes under a second, a build
-  longer, and a clean check is what justifies the build. So
-  with diagnostics on, `AcpClient` adds a short `resource` item
-  (`vscode-diagnostics-note`, `diagnosticsHint.ts`) to the first prompt of a
-  chat, after the wait for the language server so a prompt cancelled there does
-  not use it up. It names the tool only if the tool was offered at `initialize`.
-  It ends "…and only then run the project's build, if it has one" (about 60
-  tokens, estimated; 4 of 4 runs checked first, and in a project with no build
-  step the agent did not look for one).
+  longer, and a clean check is what justifies the build. "…and only then run
+  the project's build, if it has one": 4 of 4 runs checked first, and in a
+  project with no build step the agent did not look for one. This used to be a
+  note `AcpClient` added to the first prompt of a chat; it is now a line in the
+  steering file the C# setup writes (`steeringFile.ts`,
+  `.kiro/steering/kiro-cli-chat-extension.md`), so Kiro Chat adds no instructions to
+  prompts. The engine loads workspace steering with `inclusion: always` into
+  every chat (read in the bundle: `.kiro/steering/*.md` and `AGENTS.md`;
+  inclusion `always`, `fileMatch`, `manual`, `auto`). Its other line says to
+  use the code tool's C# results without a text search: in a new chat on
+  Altimeter the agent ran find_references and grep without it, and only
+  find_references with it. `fileMatch` was not used because it applies only
+  once a matching file is in context, after the agent may have searched. A
+  skill was not used because the model loads one only when it judges it
+  relevant. The file is worded "if you have the get_diagnostics tool" so it is
+  true with diagnostics off and in other clients.
+- Folder defaults (Kiro Chat's own rule, `folderDefaults.ts` and
+  `config.ts` `featureOn`): `shareDiagnostics`, `semanticRename` and
+  `codeIntelligence` are `auto`/`on`/`off` (old `true`/`false` read as
+  on/off), resource-scoped. `auto` is on only when the chat's folder is an
+  open workspace folder (or inside one), the workspace is trusted, and
+  `findProjectFile` finds a `.sln`, `.slnx` or `.csproj` within three levels
+  (at most 400 folders read, result cached 30 s per folder; it is asked per
+  prompt). A chat with no folder runs in the home folder, so `auto` is off
+  there. The ⚙ panel and `/diagnostics` write `on`/`off` with
+  `ConfigurationTarget.WorkspaceFolder`, or to user settings outside a folder.
+- Code Intelligence (the engine's `code` tool, verified live, kiro-cli 2.24.1,
+  kas 2.24.1, `AcpClient` and a raw ACP client against the real engine). The
+  engine offers the tool and answers `_kiro/codeIntelligence` (`/code`) only
+  when the session settings say `codeIntelligence: {enabled: true}`. A client
+  sends them in `initialize` as `clientCapabilities._meta.kiro.settings` (the
+  TUI does the same from `chat.enableCodeIntelligence`, default on). The same
+  object in `session/new` `_meta.kiro` did not turn it on. Without it the
+  model has no `code` tool and `/code` fails with "Code intelligence is not
+  enabled for this session". The servers come from
+  `<folder>/.kiro/settings/lsp.json`, `{"languages": {"<key>": {name, command,
+  args, file_extensions, request_timeout_secs (default 60), project_patterns,
+  exclude_patterns, multi_workspace, initialization_options}}}`. The built-in
+  presets (typescript, rust, python, go, java, ruby, cpp, kotlin; no C#) apply
+  only when the file has no `languages`; with one, only its entries are used.
+  The tool's operations include search_symbols, find_references, hover,
+  completion, format_code and diagnostics. `/code status` and `/code init`
+  list and start the built-in presets only, never `lsp.json` entries; a
+  server starts at the first lookup in its language, one per chat, rooted at
+  the chat's folder, and ends with the engine. The engine finds `command` with
+  `which` / `where.exe` on its own PATH, so folders put first on the PATH of
+  `kiro-cli acp` are searched first. A missing command answers at once
+  "LSP error: Language server '<command>' is not installed or not on PATH";
+  no `lsp.json` answers "No LSP server available for: .cs"; neither hangs.
+  The tool's `diagnostics` operation returned "No diagnostics found" for a
+  file with a compile error, so errors still come from Get Diagnostics. The
+  engine's `config_option_update` has no `memoryReflection` in 2.24.1, so the
+  Settings panel hides that row until it is offered.
+- C# server: Roslyn from the C# extension behind Kiro Chat's gate (verified
+  live with C# extension 11.10.7, Roslyn 5.14.0-1.26561.8, on `Altimeter.sln`,
+  10 projects). The C# extension runs
+  `.roslyn/Microsoft.CodeAnalysis.LanguageServer` (`.exe` on Windows, else the
+  `.dll` through `dotnet`), with `DOTNET_ROOT` set to the folder of the
+  `dotnet` the .NET Install Tool's `dotnet.findPath` returns
+  (`{dotnetPath}`, nothing installed) and `DOTNET_MULTILEVEL_LOOKUP=0`; Kiro
+  Chat does the same. Without the C# extension's client, Roslyn needs
+  `--stdio --autoLoadProjects` (5.8.0 and newer; the first C# extension line
+  with only 5.8 builds is 2.142.x); `--stdio --version` prints the version
+  and exits. `--daemon` does not work with `--stdio`. A lookup sent before
+  Roslyn's `workspace/projectInitializationComplete` notification waits and
+  then answers from a stand-in project of the one open file (7 of 46
+  references); lookups sent right after it were complete in every run (3 of
+  3 direct, 3 of 3 through the engine). The notification came 2.3 to 6.7 s
+  after `initialized`, also for a solution one folder down and for a folder
+  with only a `.csproj`; in a folder with no project it never came. Roslyn
+  sends many `workspace/configuration` and `client/registerCapability`
+  requests at start and waits for the engine's replies before it loads
+  projects, so the gate must never hold replies. About 640 MB per server for
+  that solution. The gate (`roslynGate.ts`, `roslynGateMain.ts`) relays stdio
+  and, after `initialized`, holds the engine's requests and notifications until
+  that notification or 45 s (below the preset's 120 s request timeout), and not
+  at all when no project file is found under its folder. Roslyn returns
+  `textDocument/references` in the order its parallel search finds them (the
+  LSP spec sets no order), and the engine's `find_references` passes the list
+  on as pretty JSON with a `total_count` and no grouping; with 46 unsorted
+  entries the agent got the total right but miscounted two files by one (seen
+  twice). So the gate also remembers the ids of the engine's references
+  requests (until the reply or a `$/cancelRequest`) and sorts that reply by
+  uri, line and column; any other shape passes unchanged. Extra fields would
+  be useless: the engine keeps only the path and range. The engine starts it
+  as `kiro-roslyn`: a shell script (`.cmd` on Windows, not yet tried) in Kiro
+  Chat's global storage `bin` folder that runs `dist/roslynGate.js` with VS
+  Code's own program (`process.execPath`, `ELECTRON_RUN_AS_NODE=1`) and a JSON
+  config with Roslyn's path and the `dotnet`. `extension.ts` rewrites both at
+  activation and when extensions change, and `enginePathFirst` puts that
+  folder first on the engine's PATH for chats with Code intelligence on. The
+  gate and Roslyn exit a few seconds after the engine (Roslyn on stdin end).
+  csharp-ls was tried first and dropped: 0.29 and 0.30 need .NET 11 and fail
+  to install on a .NET 10 SDK, and it is one more program to install.
 - Client tool `semantic_rename` (verified live, kiro-cli 2.24.1, a raw JSON-RPC
   client and then `AcpClient` against the real engine, with a stand-in editor
   that renamed by text replacement, not VS Code's provider): `initialize` with
@@ -547,8 +639,10 @@ Other CLI calls (`detect.ts`):
 
 ## Build and package
 
-- `esbuild.js` bundles `src/extension.ts` → `dist/extension.js` and
-  `src/webview/main.ts` → `media/webview.js`.
+- `esbuild.js` bundles `src/extension.ts` → `dist/extension.js`,
+  `src/roslynGateMain.ts` → `dist/roslynGate.js` (run outside the extension
+  host, so it must not import `vscode`) and `src/webview/main.ts` →
+  `media/webview.js`.
 - `tsconfig.test.json` compiles everything except `extension.ts` and the
   webview entry to `dist-test/` for `node --test`.
 - `.vscodeignore` keeps sources, tests and docs out of the `.vsix`.

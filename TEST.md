@@ -200,13 +200,37 @@ Needs a folder with a C# project (C# Dev Kit or the C# extension) and a delibera
 - [ ] `/diagnostics` in a chat tab and in a terminal chat shows the settings and the block the next prompt would carry (or "Nothing to send now"). `/diagnostics on`, `off`, `warnings on|off`, `source on|off` change the settings; `/diagnostics nonsense` shows the usage line. From a phone it says it isn't available.
 - [ ] In a terminal chat everything above works without a Settings panel (use `/diagnostics`).
 - [ ] Restricted Mode (Don't Trust): a workspace that sets `kiroChat.shareDiagnostics: true` is ignored.
-- [ ] Agent note: with diagnostics on, the first prompt of a new chat shows "Told the agent to check its changes with get_diagnostics and then build." once, not on later prompts. With `kiroChat.diagnosticsAgentHint` off it doesn't appear. `/diagnostics` shows "agent note: on" and the text.
 - [ ] Get Diagnostics tool: in a new chat with diagnostics on, ask the agent to add a method to a C# file. After its edit it calls **Get Diagnostics** (a tool card), then builds. Break the code on purpose: the tool card's output lists the error with its range and source line and the agent fixes it.
 - [ ] Turn diagnostics on while a chat tab is open: a message offers **Reload Window**. Without reloading, the chat's first prompt says to reload for the tool and the agent has no Get Diagnostics. After the reload the same chat (same conversation) has the tool.
 - [ ] Press Esc while the agent waits for Get Diagnostics right after an edit: the turn is cancelled, no hang.
 - [ ] A task that makes the agent call Get Diagnostics for more than one file at once (for example "rename a method used in three files"): every call answers after the wait, none with stale data. A file that is left out because an answer is limited to 50 problems says so, it is not shown as clean.
+### Code intelligence (C#)
+Needs a C# folder with a `.sln`, `.slnx` or `.csproj`, the .NET SDK and the C# extension 2.142 or newer. A solution with several projects (for example 10) shows the first-lookup check best.
+- [ ] The Kiro Chat output says "[lsp] C# launcher ready" with the path of the C# extension's Roslyn, and "[lsp] Roslyn uses .NET from …" when the .NET Install Tool found one. `kiro-roslyn` (Windows: `kiro-roslyn.cmd`) is in Kiro Chat's global storage `bin` folder.
+- [ ] With the C# extension disabled or uninstalled, **Kiro Chat: Set Up C# Language Server** says it is not installed; **Show C# Extension** opens it in the Extensions view. Turning the extension back on (no reload) makes the launcher ready again (output line).
+- [ ] Without the .NET SDK it says so and offers the download page. In a folder with no solution or project it says that.
+- [ ] With everything present and no `.kiro/settings/lsp.json`: a modal asks, then the file is written (the Output channel logs it). Choose Cancel: no file.
+- [ ] With an `lsp.json` that has other languages (Altimeter has seven): a modal asks **Add C#**, then the file has a `csharp` entry, keeps the other languages and its indent, and is saved (no Untitled tab, no dirty editor). Cancel: unchanged. With the file open and unsaved changes: it says so and changes nothing. With one that has `csharp`: it is left as is.
+- [ ] With an `lsp.json` that is not valid JSON or has no `"languages"`: the real file opens, the C# entry is on the clipboard, nothing is changed.
+- [ ] Steering file: in a set-up folder without `.kiro/steering/kiro-cli-chat-extension.md`, the command asks once (the modal lists what it writes) and writes it; `lsp.json` is left as it is. With the file there (also one you edited) it is not touched. After reload, a C# folder with `lsp.json` set up but no steering file gets one warning that says so, with **Set Up C# Language Server**.
+- [ ] With the steering file, a new chat asked "find all references on the class X" uses the code tool and runs no grep. Asked to add a method, it calls Get Diagnostics after the edit and then builds. No prompt carries a "Kiro Chat note" (`/diagnostics` shows no "agent note").
+- [ ] Defaults (no `kiroChat.shareDiagnostics`, `semanticRename` or `codeIntelligence` in any settings file): in a trusted folder with a `.sln` (also one three folders down) the three ⚙ boxes are checked and a new chat has Get Diagnostics, Semantic Rename and Code Intelligence. In a folder without one (this repo) they are unchecked. With no folder open they are unchecked even if a project sits somewhere in your home folder. In Restricted Mode they are unchecked.
+- [ ] Unchecking a box in a C# folder writes `"kiroChat.<key>": "off"` to that folder's `.vscode/settings.json` only; another C# folder keeps it on. Checking one in a non-C# folder writes `"on"` there only. `on` or `off` in user settings applies to every folder without its own value.
+- [ ] With Code intelligence on, a C# folder and the C# extension missing (or no C# entry in `lsp.json`): after reload one warning names what is missing, with **Set Up C# Language Server**; the button runs the command. Not twice in a window at start; again when you turn the setting on. Not when everything is set up (turning it on then says it is ready). In Restricted Mode, turning it on says to trust the folder.
+- [ ] Code intelligence turned on in a folder without C#: no popup; the ⚙ panel shows "No C# project in this folder…" under the checkbox.
+- [ ] Offer to turn on Code intelligence: **Turn On** checks the ⚙ box.
+- [ ] A new chat: `/code status` works (it lists the built-in servers, not Roslyn). Ask "use your code tool to find the references to Greet": it lists the declaration and the call in the other file, in a chat tab and in a terminal chat.
+- [ ] First lookup in a new chat on a multi-project solution: ask for the references of a type used in several projects as the very first prompt. The answer includes the uses in every project (compare with a text search), and comes after a few seconds, not 45. In the tool card's output the references are grouped by file, in line order.
+- [ ] A chat in a folder without any project (Code intelligence set to `on`): a lookup in a `.cs` file answers at once, with no 45-second wait.
+- [ ] `.kiro/settings/lsp.json` holds `"command": "kiro-roslyn"` and no paths from your machine. The kiro-cli terminal in that folder says `kiro-roslyn` is not installed and does not hang.
+- [ ] Windows: the same lookups work in a chat tab (the engine starts `kiro-roslyn.cmd`). If not, note the engine's error from the tool card.
+- [ ] Turning the setting on with a chat open shows the reload prompt; after a reload the same chat has the tool.
+- [ ] Setting off: `/code` says code intelligence is not enabled.
+- [ ] In an untrusted folder (Restricted Mode): the tool is not offered even when the setting is on.
+- [ ] No `roslynGate.js` or `Microsoft.CodeAnalysis.LanguageServer --stdio --autoLoadProjects` process is left a few seconds after closing the chats (VS Code's own Roslyn, without `--stdio`, stays).
+
 ### Renaming a symbol
-Needs a C# project with a method used in two files, and `kiroChat.semanticRename` on (or the ⚙ checkbox) before the chat starts.
+Needs a C# project with a method used in two files, and `kiroChat.semanticRename` on (the default in a C# folder, or the ⚙ checkbox) before the chat starts.
 - [ ] Supervised: "rename Greeter.Greet to SayHello with your rename tool". A card "Rename Greet to SayHello, 2 files, 2 edits" lists the files, and the files are NOT changed yet. Allow: the references are renamed and saved in both files, then the engine's "Review changes" card comes. Allow it: the names stay.
 - [ ] The same, Deny on the first card: nothing changes; the agent says so, with your reason if you gave one (Deny with reason), and doesn't retry.
 - [ ] The same, Allow on the first card and Deny on "Review changes": both files go back to the old name (VS Code reloads them, no "changed on disk" conflict).

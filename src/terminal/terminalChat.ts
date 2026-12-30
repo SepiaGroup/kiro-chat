@@ -7,7 +7,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { AcpClient } from "../acpClient";
-import { diagnosticsSourceFor, editorContextFor, readConfig, renameSourceFor } from "../config";
+import { codeIntelligenceEnabled, diagnosticsSourceFor, editorContextFor, enginePathFirst, readConfig, renameSourceFor } from "../config";
 import { NotLoggedInError, prepareEngine, resetPreparedEngine } from "../enginePrep";
 import { describeError } from "../errorAdvice";
 import { errorMessage, formatDuration } from "../format";
@@ -293,6 +293,8 @@ export class TerminalChat implements vscode.Pseudoterminal {
         editorContext: editorContextFor(this.cwd()),
         diagnostics: diagnosticsSourceFor(this.cwd()),
         rename: renameSourceFor(this.cwd()),
+        codeIntelligence: () => codeIntelligenceEnabled(this.cwd()),
+        pathFirst: () => enginePathFirst(this.cwd()),
       });
       this.wire(client);
       await client.start();

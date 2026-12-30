@@ -29,6 +29,27 @@ own messages.
   message again. Network and session errors say what to try.
 - **A red "busy" or rate-limit line during a reply**: the engine is short of
   capacity and retries; the reply carries on.
+- **`/code` says code intelligence is not enabled**: turn on
+  `kiroChat.codeIntelligence` and start a new chat (or reload the window for
+  an open one). It stays off in an untrusted folder.
+- **The agent's code lookups find nothing in C#**: run **Kiro Chat: Set Up C#
+  Language Server**; it lists what is missing, and the Kiro Chat output has
+  each check. Roslyn needs a `.sln`, `.slnx` or `.csproj` in the folder or
+  below it. The first lookup in a chat waits until the solution has loaded
+  (at most 45 seconds, then it goes on anyway).
+- **The agent says "Language server 'kiro-roslyn' is not installed" or "No LSP
+  server available for: .cs"**: Code intelligence is on but the C# extension
+  is missing or older than 2.142 (the first), or `.kiro/settings/lsp.json` has
+  no C# entry (the second). Nothing hangs and nothing else breaks; the agent
+  just has no lookups. Run **Kiro Chat: Set Up C# Language Server**. The
+  kiro-cli terminal always gives the first answer: only Kiro Chat's engine
+  finds `kiro-roslyn`.
+- **"The C# extension's Roslyn did not start"**: open a C# file once so the C#
+  extension sets up .NET, then run the setup command again. The Kiro Chat
+  output shows which .NET Roslyn was given.
+- **C# lookups after updating the C# extension fail**: Kiro Chat points to the
+  new version when the extension changes; reload the window if a chat that was
+  open during the update still fails.
 - **Engine exited**: the chat says so. Restart starts a new engine; Resume
   reopens the conversation.
 

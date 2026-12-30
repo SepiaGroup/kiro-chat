@@ -106,8 +106,11 @@ writeFileSync(join(dir, "n.txt"), "remember the milk");
 const settings: Record<string, unknown> = { kiroCliPath: cli, defaultEngine: "v3", autopilot: false };
 const fakeVscode = {
   EventEmitter: Emitter,
+  Uri: { file: (fsPath: string) => ({ fsPath, scheme: "file" }) },
   workspace: {
     workspaceFolders: [{ uri: { fsPath: dir } }],
+    isTrusted: true,
+    getWorkspaceFolder: () => ({ uri: { fsPath: dir } }),
     getConfiguration: () => ({ get: (k: string, d: unknown) => (k in settings ? settings[k] : d) }),
   },
   window: { createTerminal: () => ({ show() {}, sendText() {} }) },

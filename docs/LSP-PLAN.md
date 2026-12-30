@@ -216,9 +216,10 @@ middle of a long turn, which part 1 cannot do.
   tool after an edit, with the tool on or off, unless told. One sentence in the
   prompt fixed that (it called get_diagnostics, then built). So the response
   `message` could not carry the reminder (the agent never calls the tool
-  unprompted). Built instead: a note sent once per chat as a context item
-  (`kiroChat.diagnosticsAgentHint`, default on), worded for whether the tool was
-  offered. The capability is read at `initialize`, so a chat that is already
+  unprompted). Built first: a note sent once per chat as a context item. Now
+  replaced by the steering file the C# setup writes
+  (`.kiro/steering/kiro-cli-chat-extension.md`), which also tells the agent to use the
+  code tool's C# results without a grep cross-check. The capability is read at `initialize`, so a chat that is already
   open gets the tool after a window reload; a message offers it when the
   setting is turned on.
 - Part 2b (built, `feat/semantic-rename`): `semantic_rename`, answered with VS Code's rename
@@ -251,31 +252,61 @@ need none of it.
 The engine starts its own server process and cannot reuse the one inside
 VS Code, so users need a server the engine can launch:
 
-| Option | Command | Notes |
-| --- | --- | --- |
-| `csharp-ls` (first choice) | `csharp-ls` | Needs the .NET SDK, then `dotnet tool install -g csharp-ls`. Open source, plain LSP, finds the solution from the root. |
-| Roslyn server from the C# extension | `dotnet <ext>/.roslyn/Microsoft.CodeAnalysis.LanguageServer.dll --stdio …` | Nothing to install, but the path changes with each extension version, it needs a solution-open notification a generic client may not send, and its license for use outside VS Code must be checked first. Only shipped if the probe and the license both pass. |
+Decided: Roslyn from the C# extension, started by Kiro Chat (see the outcome
+below). Most people writing C# in VS Code already have the C# extension (C#
+Dev Kit needs it), so there is nothing extra to install. `csharp-ls` was the
+first plan and was dropped: few users have it, and its newest versions need
+.NET 11 and fail to install on a .NET 10 SDK.
 
 ### Telling users what is missing
 
-- A pure prerequisite check (command runner injected, so it is testable)
-  reports, for each requirement, whether it is present and what to do:
-  - .NET SDK (`dotnet --version`): "Install the .NET SDK" with a link.
-  - `csharp-ls` on `PATH` or in `~/.dotnet/tools`: "Install it" with a
-    button that runs `dotnet tool install -g csharp-ls` in a terminal after the
-    user confirms. Nothing installs silently.
-  - A C# extension is active.
-  - Background analysis is `fullSolution` (also used by part 1).
+- A pure prerequisite check (`lspCheck.ts`, programs injected, so it is
+  testable) reports, for each requirement, whether it is present and what to
+  do:
+  - The C# extension, 2.142.0 or newer: "Show C# Extension".
+  - Its Roslyn starts (`--stdio --version`, with the .NET the C# extension
+    uses) and is 5.8.0 or newer: otherwise "open a C# file once" or "update".
+  - The .NET SDK (`dotnet --version`), which Roslyn needs to load projects:
+    "Open Download Page".
+  - A solution or project in the folder (up to three folders down).
 - **Kiro Chat: Set Up C# Language Server** (`extension.ts`) runs the check,
   shows the result with next steps, and once the requirements pass offers to
-  write `.kiro/settings/lsp.json` for the open folder. It never overwrites an
-  existing file (it shows the snippet to merge instead). The writing logic is
-  pure (`lspConfig.ts`, with tests). The presets are a small table with C# as
-  the only row, so another language is a row later.
-- README and the guide get a "Requirements" section: parts 1 and 2 need only
-  a C# extension; part 3 is optional, with the steps above.
+  write `.kiro/settings/lsp.json` for the open folder. An existing file with
+  other languages gets the C# entry added and is saved, the rest unchanged;
+  one it cannot read as JSON, or without "languages", is opened for the user
+  with the entry on the clipboard. The writing logic is
+  pure (`lspConfig.ts`, with tests). Nothing is installed.
 
-### Work
+### Outcome of the probes
+
+Done on kiro-cli 2.24.1 (details in `docs/ARCHITECTURE.md`, "Code
+Intelligence" and "C# server"):
+
+- The engine offers its `code` tool only when `initialize` carries
+  `_meta.kiro.settings.codeIntelligence.enabled`, so part 3 adds a setting,
+  `kiroChat.codeIntelligence`, which is off in an untrusted folder.
+- The engine's `diagnostics` operation returned nothing for a file with an
+  error, so parts 1 and 2 stay the source of errors.
+- Roslyn from the C# extension works through the engine with
+  `--stdio --autoLoadProjects`, but a lookup sent before its projects load
+  answers from the one open file (7 of 46 references in a 10-project
+  solution). An agent note was rejected: the agent cannot tell a short answer
+  from a complete one, and checking with a text search costs tokens in
+  proportion to the task.
+- So Kiro Chat ships a small gate the engine starts as `kiro-roslyn`. It
+  relays stdio and holds the engine's messages after `initialized` until
+  Roslyn sends `workspace/projectInitializationComplete` (at most 45 s; not
+  at all without a project). The first lookup then waits a few seconds and is
+  complete: 46 of 46 in every run, no tokens spent.
+- The gate also sorts references replies by file and line. Roslyn's order is
+  the order its search finds them, and the agent miscounted per file in that
+  list.
+- `lsp.json` names only `kiro-roslyn`; Kiro Chat writes the launcher into its
+  storage on every start and puts that folder first on the engine's PATH, so
+  the file is safe to share. Windows uses a `.cmd` launcher, best effort and
+  not yet tried there.
+
+### Work (original plan)
 
 1. Live probe in a temp folder with a tiny `.sln` and one deliberate error:
    write `lsp.json`, start an `AcpClient`, ask the agent to use the `code` tool
@@ -296,7 +327,11 @@ documentation of the finding.
 - A cold solution load can exceed the request timeout; the generated file sets
   `request_timeout_secs` to allow for it.
 - Each chat has its own engine process, so several chats in one folder run
-  several language servers. The docs note the memory cost.
+  several language servers. The docs note the memory cost (about 640 MB for
+  a 10-project solution with Roslyn, measured). Decided: one server per chat.
+  Sharing one would need a proxy between several engines and one Roslyn (a
+  language server serves one client).
+  It can be added later without touching parts 1 and 2.
 - `lsp.json` names a command to run. The command writes it only after the user
   confirms, and never takes the command from untrusted input.
 
