@@ -4,6 +4,8 @@
 // page's messages to the extension. Loaded before webview.js, which asks for
 // `acquireVsCodeApi()` as soon as it runs.
 
+import { EARLIER_NOTE, isTurnStart } from "../remote/remoteSnapshot";
+import { PageBudget, removeOldestTurn } from "./pageTrim";
 import { ChatInfo, chatLabel, fragmentSecret, GATE_TEXT, GateKind, parseChatList, pickChat } from "./remoteBoot";
 
 type Msg = { type: string; [k: string]: unknown };
@@ -39,6 +41,44 @@ function deliver(data: unknown): void {
     data = { ...(data as Msg), enterToSend: false };
   }
   window.dispatchEvent(new MessageEvent("message", { data }));
+}
+
+// --- keeping the page small ---
+
+// A phone's tab is reloaded in a loop once it runs out of memory, so the page
+// holds about as much as a new page gets and takes old prompts off as new ones come.
+const budget = new PageBudget();
+// Known from scroll events, so a message costs no layout (see ui.ts).
+let listAtBottom = true;
+document.getElementById("messages")?.addEventListener(
+  "scroll",
+  (e) => {
+    const l = e.currentTarget as HTMLElement;
+    listAtBottom = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
+  },
+  { passive: true }
+);
+
+function trimPage(): void {
+  const list = document.getElementById("messages");
+  const atBottom = listAtBottom;
+  if (!list || !budget.shouldTrim(atBottom)) {
+    return;
+  }
+  const before = atBottom ? 0 : list.scrollHeight;
+  while (budget.shouldTrim(atBottom)) {
+    removeOldestTurn(list.children);
+    budget.dropOldest();
+  }
+  if (!list.querySelector(".earlier-note")) {
+    const note = document.createElement("div");
+    note.className = "msg system earlier-note";
+    note.textContent = EARLIER_NOTE;
+    list.prepend(note);
+  }
+  if (!atBottom) {
+    list.scrollTop -= before - list.scrollHeight; // the text being read stays in place
+  }
 }
 
 function notice(text: string): void {
@@ -212,14 +252,24 @@ function openChat(id: string): void {
   const es = new EventSource(`/api/chats/${encodeURIComponent(id)}/events`);
   source = es;
   es.onmessage = (e) => {
+    let msg: unknown;
     try {
-      deliver(JSON.parse(e.data));
+      msg = JSON.parse(e.data);
     } catch {
-      // Ignore a malformed message rather than breaking the page.
+      return; // ignore a malformed message rather than breaking the page
     }
+    if ((msg as Msg | undefined)?.type === "cleared") {
+      budget.reset();
+    }
+    deliver(msg);
+    budget.add(e.data.length, isTurnStart(msg));
+    trimPage();
   };
   // A fresh snapshot follows: the page clears what it shows first.
-  es.addEventListener("snapshot", () => deliver({ type: "cleared" }));
+  es.addEventListener("snapshot", () => {
+    budget.reset();
+    deliver({ type: "cleared" });
+  });
   es.addEventListener("gone", () => void showChoice("gone"));
   es.onopen = () => {
     connected = true;

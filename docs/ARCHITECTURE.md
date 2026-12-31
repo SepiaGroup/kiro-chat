@@ -65,6 +65,7 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 │    ├─ remoteAuth.ts    pairing code, device records (hashes only), cookies, rate limit
 │    ├─ remotePolicy.ts  allow-list of what a remote device may send, and the shape it gets through in
 │    ├─ eventLog.ts      numbered, bounded log of a chat's messages (catch-up after a dropped connection)
+│    ├─ remoteSnapshot.ts what a phone gets: the end of a long chat, long tool output cut
 │    ├─ remoteServer.ts  loopback HTTP server: page, pairing, SSE streams, messages
 │    ├─ remotePage.ts    the HTML and security headers
 │    ├─ assets.ts        the fixed list of files served from media/
@@ -142,7 +143,8 @@ module.
    characters per chat (`chatTranscript.ts`; 32 to 64 MB, as V8 keeps some text at
    two bytes per character). Over that, pasted images in the
    oldest messages are dropped first (a notice says so), then the oldest
-   messages. Remote devices get the same transcript as their snapshot.
+   messages. Remote devices get only the end of it as their snapshot
+   (`remote/remoteSnapshot.ts`, see Streams below).
 7. Closing a tab disposes its session and kills its engine. The conversation
    stays on disk and appears under Resume.
 
@@ -195,14 +197,37 @@ keeps running here. Plan and decisions: `docs/REMOTE-CONTROL.md`.
   chat, reads the chat's messages from an `EventSource` into `message` events
   and posts the page's messages with `fetch`. Its decisions (pairing link,
   which chat to open, texts) are in `webview/remoteBoot.ts`.
+- The page never reads layout per message (`webview/ui.ts`). Each message
+  used to read `scrollHeight` (to scroll to the end, or to see if the user had
+  scrolled up), which makes the browser lay out the whole chat. Replaying a
+  long chat was quadratic: 2,800 messages took 8.5 s in WebKit on a Mac
+  (more on a phone). Now `isAtBottom` is kept from scroll events and
+  `scrollToEnd` scrolls once per animation frame; the same replay takes 73 ms.
+  The desktop webview uses the same code.
+- The page also keeps itself small (`webview/pageTrim.ts`): the shim adds up
+  the JSON size of each message it delivers, one total per prompt
+  (`PageBudget`). Over 2 M characters, it takes the oldest prompt and its
+  reply off the page (`removeOldestTurn`: everything up to the next
+  `.msg.user`), until it is under again, and puts the "Earlier messages are
+  only shown on the Mac." line at the top. The current prompt is never taken
+  off, nor are waiting cards (`.approval`, `.cmd-confirm`) or the spinner.
+  While the user has scrolled up, it waits until 4 M, then keeps the text in
+  view in place. A `snapshot` or `cleared` resets the count.
 - `ChatSession` implements `RemoteChat` (`snapshot()` from the transcript,
   `subscribe()` as a ready remote target, `send()` for a checked message).
   `UiTargets` keeps the desktop webview and the remote listener apart: the
   desktop gets messages at once, a remote listener is always ready.
 - Phone layout (`media/remote.css`): the `--vscode-*` colours are defined there (dark, and light by `prefers-color-scheme`) because a browser has no theme; the shim adds `remote-page` to `<body>`, which hides what a remote device cannot do (Resume, Restart, ＋, Autopilot, memory, content, remote switch, rule buttons on approvals). On touch screens Enter adds a line (the shim sets `enterToSend` false in `ready`). The page height follows `visualViewport` (iOS keyboard), with safe-area padding.
 - Streams: `GET /api/chats/:id/events`. A new stream gets a `snapshot` marker
-  event (the page clears itself), the transcript, then a `sync` event whose id
-  is where live messages continue. A reconnect sends `Last-Event-ID` and gets
+  event (the page clears itself), the end of the transcript, then a `sync`
+  event whose id is where live messages continue. `remoteSnapshot` keeps
+  `ready` and the latest state messages, and of the rest at most 2 M JSON
+  characters and 3,000 messages from the end, moved forward to the first
+  prompt in that part (so the first turn is whole), plus approvals and
+  questions still waiting. When it cuts, a notice comes first. Every message to a
+  phone, snapshot and live, also goes through `lightenForRemote`: tool output
+  over 8,000 characters keeps its end (a card shows the last 4,000), and a
+  diff over 256 K characters is left out. A reconnect sends `Last-Event-ID` and gets
   only what it missed from the bounded `EventLog`; ids carry a random epoch, so
   an id from before an extension restart means a new snapshot.
 - A remote device is paired by a one-use 10-minute code in the link's

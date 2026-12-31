@@ -23,6 +23,7 @@ import {
 import { EventLog } from "./eventLog";
 import { checkRemoteMessage, Permission, RemoteMessage } from "./remotePolicy";
 import { remotePageHtml, SECURITY_HEADERS } from "./remotePage";
+import { lightenForRemote, remoteSnapshot } from "./remoteSnapshot";
 
 /** What the server needs from a chat (ChatSession implements it). */
 export interface RemoteChat {
@@ -441,7 +442,8 @@ export class RemoteServer {
         clients: new Set(),
         unsubscribe: () => undefined,
       };
-      created.unsubscribe = chat.subscribe((msg) => {
+      created.unsubscribe = chat.subscribe((raw) => {
+        const msg = lightenForRemote(raw);
         const seq = created.log.push(msg);
         const data = JSON.stringify(msg);
         for (const c of created.clients) {
@@ -476,8 +478,9 @@ export class RemoteServer {
     } else {
       // Tells a page that already shows this chat to clear it before the snapshot arrives.
       this.sse(client, "snapshot", "{}");
-      for (const msg of chat.snapshot()) {
-        this.sse(client, undefined, JSON.stringify(msg));
+      // Only the end of a long chat: a phone's tab runs out of memory on all of it.
+      for (const data of remoteSnapshot(chat.snapshot())) {
+        this.sse(client, undefined, data);
       }
       // The snapshot is as of now: this id is where live messages continue.
       this.sse(client, "sync", "{}", feed.log.idOf(feed.log.lastSeq));
@@ -733,7 +736,8 @@ export class RemoteServer {
   }
 
   private serveAsset(res: http.ServerResponse, name: string): void {
-    const asset = /^[A-Za-z0-9._-]+$/.test(name) ? this.opts.assets(name) : undefined;
+    // `@` is for icon@2x.png. Only names on the fixed list (assets.ts) are served.
+    const asset = /^[A-Za-z0-9@._-]+$/.test(name) ? this.opts.assets(name) : undefined;
     if (!asset) {
       return this.fail(res, 404, "not found");
     }

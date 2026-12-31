@@ -4,6 +4,7 @@ import * as http from "http";
 import { COOKIE_NAME, DeviceStore, PairingCode } from "./remoteAuth";
 import { Permission, RemoteMessage } from "./remotePolicy";
 import { RemoteChat, RemoteServer } from "./remoteServer";
+import { EARLIER_NOTE } from "./remoteSnapshot";
 
 class FakeChat implements RemoteChat {
   busy = false;
@@ -59,7 +60,8 @@ async function boot(extra: { logSize?: number; allowedHosts?: string[] } = {}): 
     devices,
     pairing,
     permissions: () => perms.current,
-    assets: (name) => (name === "webview.js" ? { body: "console.log(1)", type: "text/javascript" } : undefined),
+    assets: (name) =>
+      name === "webview.js" ? { body: "console.log(1)", type: "text/javascript" } : name === "icon@2x.png" ? { body: "png", type: "image/png" } : undefined,
     allowedHosts: extra.allowedHosts ? () => extra.allowedHosts as string[] : undefined,
     onPaired: (d) => paired.push(d.name),
     log: (l) => log.push(l),
@@ -197,6 +199,7 @@ test("the page and static files need no login; the API does", async () => {
     const js = await request(rig.port, "GET", "/static/webview.js");
     assert.equal(js.status, 200);
     assert.equal(js.body, "console.log(1)");
+    assert.equal((await request(rig.port, "GET", "/static/icon@2x.png")).status, 200);
     assert.equal((await request(rig.port, "GET", "/static/missing.js")).status, 404);
     assert.equal((await request(rig.port, "GET", "/static/..%2Fsecret")).status, 404);
 
@@ -378,6 +381,27 @@ test("a new stream gets the snapshot, a sync id, then live messages with ids", a
     assert.match(s.events[2].id ?? "", /:1$/);
     assert.match(s.events[3].id ?? "", /:2$/);
     assert.equal(JSON.parse(s.events[3].data).text, "two");
+    s.close();
+  } finally {
+    await rig.server.stop();
+  }
+});
+
+test("a long chat streams only its end, and long tool output is cut", async () => {
+  const rig = await boot();
+  try {
+    const cookie = await pairDevice(rig);
+    const chunk = { type: "event", event: { kind: "assistantChunk", text: "x".repeat(1000) } };
+    rig.chats[0].snapshotMsgs = [{ type: "userMessage", text: "old" }, ...Array(5000).fill(chunk), { type: "userMessage", text: "new" }, chunk];
+    const s = await openStream(rig.port, "/api/chats/c1/events", { Cookie: cookie });
+    await until("the snapshot", () => s.events.some((e) => e.event === "sync"));
+    const data = s.events.filter((e) => e.event === undefined).map((e) => JSON.parse(e.data));
+    assert.deepEqual(data.slice(0, 2), [{ type: "notice", text: EARLIER_NOTE }, { type: "userMessage", text: "new" }]);
+    assert.equal(data.length, 3);
+
+    rig.chats[0].emit({ type: "event", event: { kind: "toolUpdate", toolCallId: "t", status: "completed", output: "y".repeat(100_000) } });
+    await until("the update", () => s.events.length > data.length + 1);
+    assert.ok(s.events[s.events.length - 1].data.length < 9000);
     s.close();
   } finally {
     await rig.server.stop();

@@ -3,7 +3,7 @@
 
 import { formatElapsed } from "../format";
 import { diffLines } from "./lineDiff";
-import { div, isAtBottom, messagesEl, scrollToBottom } from "./ui";
+import { div, isAtBottom, messagesEl, scrollToBottom, scrollToEnd } from "./ui";
 
 export interface ChatEventLike {
   kind: string;
@@ -156,7 +156,7 @@ export function updateToolCard(ev: ChatEventLike): void {
     const followOutput = pre.textContent === "" || isAtBottom(pre);
     pre.textContent = lastPart(output, 4000);
     if (followOutput) {
-      pre.scrollTop = pre.scrollHeight;
+      scrollToEnd(pre);
     }
   }
   if (ev.status) {

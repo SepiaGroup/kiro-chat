@@ -61,6 +61,7 @@ Pure (no `vscode` import, unit-tested with `node --test`), in `src/remote/`:
 | `remoteAuth.ts` | Random tokens, device records (hash only), cookie format and parsing, constant-time compare, attempt rate limit. |
 | `remotePolicy.ts` | Which webview messages a remote device may send, and their cleaned shapes. |
 | `eventLog.ts` | Per-chat numbered log of messages posted to the UI, bounded; answers "everything after seq N" or "snapshot plus tail". |
+| `remoteSnapshot.ts` | What a phone gets: the end of a long chat for a new page (about 2 MB or 3,000 messages, from a prompt), and long tool output cut to its end. |
 | `remoteServer.ts` | The HTTP server: routes, SSE with heartbeat, body limits, security headers, Host/Origin checks. Talks to chats through a small interface. |
 | `remotePage.ts` | The HTML for the remote page (CSP, the two scripts, manifest link). |
 | `tailscale.ts` | Finds the Tailscale CLI, reads `status --json`, builds the `serve` commands and the link. Command runner injected so it is testable. |
@@ -73,6 +74,7 @@ With `vscode`:
 | `chatSession.ts` | Sinks instead of one `host` (below). |
 | `chatViewProvider.ts` | Lists open chats (id, title, busy) for the server and tells it when they change. |
 | `webview/remoteShim.ts` | Built to `media/remoteShim.js`; loaded before `webview.js`. |
+| `webview/pageTrim.ts` | Keeps the page at about 2 MB: takes the oldest prompts and replies off as new ones come. |
 
 ### Sinks in `ChatSession`
 
@@ -101,8 +103,9 @@ every screen, so whoever answers first wins. Same for questions.
 - `GET /api/chats` list: `[{id, title, busy}]`, with `GET /api/chats/events`
   (SSE) to learn when it changes.
 - `GET /api/chats/:id/events` SSE. Every message has `id: <seq>`.
-  - No `Last-Event-ID` (first load): snapshot (`transcript.replay()`), then
-    live.
+  - No `Last-Event-ID` (first load): snapshot (the end of
+    `transcript.replay()`, cut by `remoteSnapshot.ts` to about 2 MB or 3,000
+    messages from the start of a prompt, with a notice), then live.
   - With `Last-Event-ID: N` still in the log: only messages after N.
   - Too old or after a desktop reload: snapshot, then live. The snapshot is
     state-aware (latest `ready`, config and context, open approvals and

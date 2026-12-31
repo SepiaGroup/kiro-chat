@@ -37,14 +37,60 @@ export function div(className: string): HTMLElement {
 export const messagesEl = byId("messages");
 export const inputEl = byId("input") as HTMLTextAreaElement;
 
-export function scrollToBottom(): void {
-  messagesEl.scrollTop = messagesEl.scrollHeight;
-}
+// Reading scrollHeight makes the browser lay out the whole chat. Doing that
+// for every message is quadratic: replaying 2,800 messages took 8.5 s in
+// WebKit. So "at the end" is worked out in scroll events only, and
+// scrolling to the end happens once per frame.
 
-/** Scrolled to the end (or nearly): new content should keep it there. False when the user scrolled up to read. */
-export function isAtBottom(el: HTMLElement = messagesEl): boolean {
+function measureAtBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
+
+/** Whether each box (the chat, a command's output) was at its end when last scrolled. */
+const pinned = new WeakMap<HTMLElement, boolean>();
+const toEnd = new Set<HTMLElement>();
+let frame = false;
+
+/** Start tracking a box that should follow its end; it starts at the end. */
+export function trackScroll(el: HTMLElement): void {
+  if (pinned.has(el)) {
+    return;
+  }
+  pinned.set(el, true);
+  // Scrolls that come from scrollToEnd measure at the end, so they keep it pinned.
+  el.addEventListener("scroll", () => pinned.set(el, measureAtBottom(el)), { passive: true });
+}
+
+/** Scroll a box to its end on the next frame (many calls in a frame cost one layout). */
+export function scrollToEnd(el: HTMLElement): void {
+  trackScroll(el);
+  pinned.set(el, true);
+  toEnd.add(el);
+  if (!frame) {
+    frame = true;
+    requestAnimationFrame(() => {
+      frame = false;
+      for (const e of toEnd) {
+        if (e.isConnected) {
+          e.scrollTop = e.scrollHeight;
+        }
+      }
+      toEnd.clear();
+    });
+  }
+}
+
+export function scrollToBottom(): void {
+  scrollToEnd(messagesEl);
+}
+
+/** Scrolled to the end (or nearly): new content should keep it there. False when the user scrolled up to read. No layout. */
+export function isAtBottom(el: HTMLElement = messagesEl): boolean {
+  trackScroll(el);
+  return pinned.get(el) ?? true;
+}
+
+trackScroll(messagesEl);
 
 /** A system line in the chat (notices and errors). */
 export function addSystem(text: string, cls = ""): void {

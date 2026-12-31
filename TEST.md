@@ -130,6 +130,7 @@ Needs two VS Code windows on different folders, each with a chat tab, and a pair
 - [ ] **Phone on Wi-Fi**: scan the QR code with the phone's camera (or send yourself the link), open it in Safari or Chrome: the chat appears, Allow from the phone works, a prompt typed on the phone shows in VS Code.
 - [ ] **Phone on cellular** with the Tailscale app on: same. With Tailscale off on the phone the address does not load.
 - [ ] Lock the phone for a few minutes, unlock: the page says Reconnecting, then catches up, nothing twice.
+- [ ] Resume a very long chat (hundreds of prompts) and open it on the phone: the page starts with "Earlier messages are only shown on the Mac.", then a prompt, and shows within a second or two. A command with long output shows its end on the phone. Keep the page open at the bottom while the agent works through several long replies: the oldest prompts leave the top of the page, the note stays first, the current reply and any waiting approval stay. Scroll up while it works: what you read does not jump. The home screen icon loads (no 404 for `icon@2x.png` in **Output → Kiro Chat** or the browser).
 - [ ] Add to Home Screen, open from the icon: it opens full screen, still paired, light/dark follows the phone.
 - [ ] Stop Remote Access, then in Terminal `tailscale serve status` shows no entry for port 8443 (other serves you have are untouched).
 

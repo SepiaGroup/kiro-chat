@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Long chats open much faster, in chat tabs and on a phone. The page laid out the whole chat again for every message it added; now it scrolls once per frame. A chat of 2,800 messages took 8.5 seconds to show in Safari's engine on a Mac, and now takes under 0.1 second.
+- A phone gets less of a long chat, to keep the page quick and its memory low. It gets the last part of the chat (about 2 MB or 3,000 messages, starting at a prompt) with a line saying earlier messages are only shown on the Mac. As the chat goes on, the page takes the oldest prompts and replies off to stay at about 2 MB (it waits while you have scrolled up to read, up to 4 MB). Cards still waiting for an answer stay. Tool output on the phone keeps its last 8,000 characters, and very large edits show without their diff.
+- Fixed: the home screen icon for the remote page (`icon@2x.png`) was not served.
+
 ## 0.1.0 (2026-11-17)
 
 First release.
