@@ -227,3 +227,10 @@ html {
   background: var(--vscode-statusBarItem-warningBackground, #b58900);
   color: var(--vscode-statusBarItem-warningForeground, #fff);
 }
+
+/* The page takes old prompts off the top and keeps the text being read in
+   place itself (remoteShim.ts). Chrome's scroll anchoring would correct the
+   same removal a second time; Safari has none. */
+.remote-page #messages {
+  overflow-anchor: none;
+}
