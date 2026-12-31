@@ -31,6 +31,15 @@ Then:
    here, rules included) and run `/` commands.
    Both screens stay in step: answer an approval on one and it goes away on the
    other, with a line saying who answered.
+   In a long chat the page starts with the last part (about 2 MB, or 3,000
+   messages), usually from the start of a prompt, and says "Earlier messages are only
+   shown on the Mac." As the chat goes on, the page takes the oldest prompts
+   and replies off to stay at that size (not while you have scrolled up to
+   read, unless it gets twice as big). Approvals and questions still waiting
+   for an answer stay. A tool card's output on the phone keeps its last 8,000
+   characters, a very large edit (over 256 KB) shows without its diff, and
+   pasted images over 1 MB in all are only shown on the Mac.
+   This keeps the page quick on a phone.
 
 ![The pairing card (code and link hidden here)](../images/pairing-card.png)
 
