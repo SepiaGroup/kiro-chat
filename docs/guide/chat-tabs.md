@@ -57,6 +57,30 @@ elsewhere (for example into the bottom panel) if you prefer.
   agent is told which files are open in VS Code and which is active (paths
   only, inside the chat's folder). It is sent with a prompt when it changed,
   and the chat says so. Works in both chats.
+- **Diagnostics (optional).** With `kiroChat.shareDiagnostics` on (or the
+  **Send diagnostics** box in ⚙ Settings, or `/diagnostics on`), the errors
+  VS Code shows go to the agent with your prompt, only when there are some.
+  They cover every file in the chat's folder, like the Problems panel, so an
+  error the agent caused in a file it didn't touch is included. Files the
+  agent edited come first, then open files. `kiroChat.diagnosticsScope` (or
+  **Diagnostics of** in ⚙ Settings, or `/diagnostics scope open`) limits it to
+  the files open in the editor. Each one has its line, column, message
+  and the line of code, so the agent can fix it without reading the file
+  first. The chat says what was sent ("Sent diagnostics: 3 errors in 2
+  files."), and again only when they change. When everything is fixed it says
+  so once. Warnings and source lines have their own switches. After the agent
+  edits files, the next prompt waits up to 2.5 seconds for the language
+  server; Esc during that wait cancels the prompt. `/diagnostics` shows what
+  would be sent. Works in both chats.
+
+  These are the editor's diagnostics, not a build. The agent should still
+  build after changing code.
+
+  For C#, the C# extension reports errors for files you haven't opened only when
+  `dotnet.backgroundAnalysis.analyzerDiagnosticsScope` and
+  `dotnet.backgroundAnalysis.compilerDiagnosticsScope` are `fullSolution`.
+  Kiro Chat doesn't change them; it shows a notice with a button that opens
+  those settings. Without that, only open files are reported.
 - **Input.** One line that grows as you type. Enter sends, Shift+Enter adds a
   line. Type `/` for a picker of commands, agents and skills.
 - **Slash commands.** The terminal chat's commands work in a chat tab too
@@ -105,4 +129,10 @@ changes** and **Deny with reason…**:
 **⚙ Settings** changes the live session:
 
 ![The Settings panel](../images/settings.png)
+
+The panel also has a **Diagnostics** group: Send diagnostics, Include
+warnings and Include source lines. They change the `kiroChat.*` settings
+(not just this chat), and **More settings…** opens all of them in VS Code.
+A remote device doesn't see this group. **Diagnostics of** chooses the whole
+folder (default) or only the open files.
 

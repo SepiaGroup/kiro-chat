@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { AcpClient } from "./acpClient";
+import { AcpClient, type AcpClientOptions } from "./acpClient";
 import { removeTempDir } from "./testTemp";
 import type { ChatEvent } from "./types";
 
@@ -61,7 +61,7 @@ async function eventually(what: string, cond: () => boolean, ms = 3000): Promise
 function client(
   folder: string,
   timeoutsMs?: Record<string, number>,
-  extra: { initialResponseTimeoutMs?: number; editorContext?: () => { active?: string; open: string[] } } = {},
+  extra: Pick<AcpClientOptions, "initialResponseTimeoutMs" | "editorContext" | "diagnostics" | "diagnosticsWaitMs"> = {},
   cliPath: string = process.execPath
 ): { c: AcpClient; events: ChatEvent[]; logs: string[] } {
   const c = new AcpClient({ cliPath, engine: "v3", cwd: folder, timeoutsMs, ...extra });
@@ -342,6 +342,282 @@ test("open editor files go in as a context item, only when they changed", async 
     await c.prompt("four");
     assert.deepEqual(sent(), []);
     assert.equal(notices().length, 2);
+  } finally {
+    c.dispose();
+  }
+});
+
+// An engine that answers each prompt with the context items it got, and edits a
+// file when the prompt says "edit". It logs "PROMPT" on stderr for every prompt it gets.
+const DIAG_ENGINE = `(msg, send, ask) => {
+  (${BASIC})(msg, send, ask);
+  if (msg.method === "session/prompt") {
+    process.stderr.write("PROMPT\\n");
+    if (JSON.stringify(msg.params.prompt).includes("edit")) {
+      send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit", kind: "edit", locations: [{ path: "src/a.cs" }] } } });
+    }
+    (${SAY})(send, JSON.stringify(msg.params.prompt.filter((b) => b.type === "resource")));
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+}`;
+
+function diagSource(): {
+  source: import("./diagnosticsContext").DiagnosticsSource;
+  state: { enabled: boolean; text?: string; reportedFor: string[][]; listeners: Set<(files: string[]) => void> };
+} {
+  const state = { enabled: true, text: undefined as string | undefined, reportedFor: [] as string[][], listeners: new Set<(files: string[]) => void>() };
+  return {
+    state,
+    source: {
+      enabled: () => state.enabled,
+      report: (edited) => {
+        state.reportedFor.push(edited);
+        return { text: state.text, notice: state.text ? "Sent diagnostics: 1 error in 1 file." : undefined, errors: 1, warnings: 0, files: 1, omitted: 0 };
+      },
+      onChange: (cb) => {
+        state.listeners.add(cb);
+        return { dispose: () => state.listeners.delete(cb) };
+      },
+    },
+  };
+}
+
+const sentResources = (events: ChatEvent[]): Array<{ resource: { uri: string; text: string } }> => JSON.parse(chunks(events).at(-1) ?? "[]");
+const noticesOf = (events: ChatEvent[]): string[] => events.flatMap((e) => (e.kind === "notice" ? [e.text] : []));
+
+test("diagnostics go in as a context item only when they changed; fixed ones are said once", async () => {
+  const cli = fakeEngine("diag", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  const { c, events } = client(cli, undefined, { diagnostics: source });
+  try {
+    await c.start();
+    await c.prompt("none yet"); // nothing to report, nothing reported before: no block
+    assert.deepEqual(sentResources(events), []);
+    state.text = "ERR1";
+    await c.prompt("one");
+    assert.deepEqual(sentResources(events).map((r) => [r.resource.uri, r.resource.text]), [["vscode-diagnostics", "ERR1"]]);
+    await c.prompt("same"); // unchanged: not sent again
+    assert.deepEqual(sentResources(events), []);
+    state.text = "ERR2";
+    await c.prompt("changed");
+    assert.equal(sentResources(events)[0].resource.text, "ERR2");
+    state.text = undefined; // all fixed: said once
+    await c.prompt("fixed");
+    assert.match(sentResources(events)[0].resource.text, /none now/);
+    await c.prompt("still fixed");
+    assert.deepEqual(sentResources(events), []);
+    assert.deepEqual(noticesOf(events), ["Sent diagnostics: 1 error in 1 file.", "Sent diagnostics: 1 error in 1 file.", "No diagnostics now."]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("with the setting off nothing is sent, and the model is told afresh when it is on again", async () => {
+  const cli = fakeEngine("diag-off", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const { c, events } = client(cli, undefined, { diagnostics: source });
+  try {
+    await c.start();
+    await c.prompt("one");
+    assert.equal(sentResources(events).length, 1);
+    state.enabled = false;
+    await c.prompt("off");
+    assert.deepEqual(sentResources(events), []);
+    state.enabled = true;
+    await c.prompt("on again");
+    assert.equal(sentResources(events)[0].resource.text, "ERR1");
+  } finally {
+    c.dispose();
+  }
+});
+
+test("after the agent edits a file the prompt waits for the language server, says so, and reports that file", async () => {
+  const cli = fakeEngine("diag-edit", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const wait = { minMs: 150, quietMs: 50, maxMs: 500, slowAfterMs: 60 };
+  const { c, events } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  try {
+    await c.start();
+    await c.prompt("edit it"); // the engine edits src/a.cs during this turn
+    assert.deepEqual(state.reportedFor[0], []); // before any edit nothing is waited for or listed
+    assert.deepEqual(c.editedFiles(), [join(cli, "src", "a.cs")]);
+    const t = Date.now();
+    await c.prompt("next");
+    assert.ok(Date.now() - t >= 140, "waited for the language server");
+    assert.deepEqual(state.reportedFor[1], [join(cli, "src", "a.cs")]);
+    assert.ok(noticesOf(events).includes("Waiting for the language server's diagnostics…"));
+    assert.equal(state.listeners.size, 0, "the subscription is dropped");
+    const t2 = Date.now();
+    await c.prompt("again"); // already waited for this edit: no second wait
+    assert.ok(Date.now() - t2 < 140);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("edits replayed by session/load are not counted as edited now: no label, no wait", async () => {
+  const cli = fakeEngine(
+    "diag-replay",
+    `(msg, send, ask) => {
+      (${DIAG_ENGINE})(msg, send, ask);
+      if (msg.method === "session/load") {
+        send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "old", title: "Edit", kind: "edit", locations: [{ path: "src/a.cs" }] } } });
+        send({ id: msg.id, result: {} });
+      }
+    }`
+  );
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const wait = { minMs: 300, quietMs: 50, maxMs: 300, slowAfterMs: 60 };
+  const { c, events } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  try {
+    assert.equal(await c.start("s1"), true); // resumed: the engine replays the old edit
+    assert.deepEqual(c.editedFiles(), []);
+    const t = Date.now();
+    await c.prompt("next");
+    assert.ok(Date.now() - t < 250, "no wait for an edit from the old history");
+    assert.deepEqual(state.reportedFor[0], []);
+    assert.equal(noticesOf(events).includes("Waiting for the language server's diagnostics…"), false);
+    await c.prompt("edit it"); // a real edit after the load still counts
+    assert.deepEqual(c.editedFiles(), [join(cli, "src", "a.cs")]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("changes to files outside the chat's folder or in build output do not keep the wait going; changes inside do", async () => {
+  const cli = fakeEngine("diag-onchange", DIAG_ENGINE);
+  const wait = { minMs: 100, quietMs: 100, maxMs: 700, slowAfterMs: 5000 };
+  const results: Array<{ ms: number }> = [];
+  for (const [name, files] of [
+    ["outside", ["/elsewhere/other.cs"]],
+    ["build-output", [join(cli, "obj", "x.cs")]],
+    ["inside", [join(cli, "src", "b.cs")]],
+  ] as const) {
+    const { source, state } = diagSource();
+    const folder = name === "outside" ? cli : cli;
+    const { c } = client(folder, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+    try {
+      await c.start();
+      await c.prompt("edit it"); // the agent edits src/a.cs: the next prompt waits
+      const noise = setInterval(() => state.listeners.forEach((l) => l([...files])), 20);
+      const t = Date.now();
+      await c.prompt("next");
+      clearInterval(noise);
+      results.push({ ms: Date.now() - t });
+    } finally {
+      c.dispose();
+    }
+  }
+  assert.ok(results[0].ms < 450, `outside: ${results[0].ms} ms`);
+  assert.ok(results[1].ms < 450, `build output: ${results[1].ms} ms`);
+  assert.ok(results[2].ms >= 650, `inside: ${results[2].ms} ms (the changes kept it waiting until the maximum)`);
+});
+
+test("a wait that ran out says the list may be incomplete, and 'none now' is not claimed", async () => {
+  const cli = fakeEngine("diag-timeout", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const wait = { minMs: 50, quietMs: 50, maxMs: 300, slowAfterMs: 5000 };
+  const { c, events } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  const noisy = (): NodeJS.Timeout => setInterval(() => state.listeners.forEach((l) => l([join(cli, "src", "a.cs")])), 20);
+  try {
+    await c.start();
+    await c.prompt("one"); // no edit yet, so no wait
+    assert.equal(sentResources(events)[0].resource.text, "ERR1");
+    state.text = "ERR2";
+    await c.prompt("edit it"); // reported at once; the agent then edits a file
+    assert.equal(sentResources(events)[0].resource.text, "ERR2");
+    // The server never goes quiet after that edit: the wait times out and the list says it may be incomplete.
+    state.text = "ERR3";
+    let noise = noisy();
+    await c.prompt("next");
+    clearInterval(noise);
+    assert.match(sentResources(events)[0].resource.text, /^ERR3\n.*still analyzing.*may be incomplete/s);
+    assert.ok(noticesOf(events).some((n) => /^Sent diagnostics.*still analyzing/.test(n)));
+    // Errors gone, but the server is still busy: do not claim they are fixed.
+    await c.prompt("edit again"); // same errors: nothing new to send; the agent edits again
+    assert.deepEqual(sentResources(events), []);
+    state.text = undefined;
+    noise = noisy();
+    await c.prompt("after");
+    clearInterval(noise);
+    const later = sentResources(events)[0].resource.text;
+    assert.match(later, /none yet.*still analyzing/s);
+    assert.doesNotMatch(later, /none now/);
+    // Once the server is quiet, "none now" does go out.
+    await c.prompt("quiet now");
+    assert.match(sentResources(events)[0].resource.text, /none now/);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a prompt cancelled during the wait: the resent prompt waits again", async () => {
+  const cli = fakeEngine("diag-resend", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const { c } = client(cli, undefined, {
+    diagnostics: source,
+    diagnosticsWaitMs: { minMs: 300, quietMs: 50, maxMs: 300, slowAfterMs: 5000 },
+  });
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    const second = c.prompt("next");
+    await new Promise((r) => setTimeout(r, 50));
+    c.cancel();
+    await second; // cancelled before it was sent
+    const t = Date.now();
+    await c.prompt("next again");
+    assert.ok(Date.now() - t >= 250, `the resent prompt waited ${Date.now() - t} ms`);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("cancelling during the wait stops the prompt before it is sent and ends the turn as cancelled", async () => {
+  const cli = fakeEngine("diag-cancel", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.text = "ERR1";
+  const { c, events, logs } = client(cli, undefined, {
+    diagnostics: source,
+    diagnosticsWaitMs: { minMs: 5000, quietMs: 50, maxMs: 5000, slowAfterMs: 5000 },
+  });
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    const prompts = (): number => logs.filter((l) => l === "PROMPT").length;
+    await eventually("the first prompt to be logged", () => prompts() === 1);
+    const second = c.prompt("next");
+    await new Promise((r) => setTimeout(r, 50));
+    c.cancel();
+    await second;
+    assert.deepEqual(events.filter((e) => e.kind === "runFinished").at(-1), { kind: "runFinished", status: "cancelled", stopReason: "cancelled" });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(prompts(), 1, "the cancelled prompt never reached the engine");
+    assert.equal(c.turnRunning, false);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a message sent while the prompt waits for the language server is refused with a clear reason", async () => {
+  const cli = fakeEngine("diag-steer", DIAG_ENGINE);
+  const { source } = diagSource();
+  const { c } = client(cli, undefined, {
+    diagnostics: source,
+    diagnosticsWaitMs: { minMs: 300, quietMs: 50, maxMs: 300, slowAfterMs: 5000 },
+  });
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    const second = c.prompt("next");
+    await new Promise((r) => setTimeout(r, 50));
+    await assert.rejects(c.steer("hello"), /about to start/);
+    await second;
   } finally {
     c.dispose();
   }

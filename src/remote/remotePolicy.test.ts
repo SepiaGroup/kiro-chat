@@ -34,6 +34,9 @@ test("only the listed message types get through", () => {
     "remoteAccess",
     "remoteLink",
     "remoteState",
+    "setExtSetting", // the extension's own settings (diagnostics): this Mac's, not a device's
+    "openExtSettings",
+    "extSettings",
     "__proto__",
     "constructor",
   ]) {

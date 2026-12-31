@@ -23,7 +23,7 @@ import {
 } from "./contextCard";
 import { addUserMessage, appendAssistant, finalizeAssistant, resetStreaming } from "./messages";
 import { initResumePanel, isResumeOpen, renderResumeList, renderResumeLoading, SessionRow, toggleResumePanel } from "./resumePanel";
-import { ConfigOptionLike, initSettingsPanel, setAutopilotChecked, setRemoteState, updateSettings } from "./settingsPanel";
+import { ConfigOptionLike, initSettingsPanel, setAutopilotChecked, setExtSettings, setRemoteState, updateSettings } from "./settingsPanel";
 import { addToolCard, ChatEventLike, updateToolCard } from "./toolCards";
 import { addSystem, autoGrow, byId, div, hidePanels, inputEl, messagesEl, scrollToBottom, state, vscode } from "./ui";
 
@@ -147,6 +147,9 @@ window.addEventListener("message", (e: MessageEvent) => {
   switch (msg.type) {
     case "remoteState":
       setRemoteState(msg.running === true);
+      break;
+    case "extSettings":
+      setExtSettings((msg.settings ?? {}) as Record<string, unknown>);
       break;
     case "titleState":
       // Saved with the tab/view, so a reload keeps the name (and the one a reset goes back to).

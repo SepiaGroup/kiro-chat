@@ -135,6 +135,9 @@ export class LocalCommands {
         case "settings":
           await this.host.commands().settings();
           break;
+        case "diagnostics":
+          await this.host.commands().diagnostics(arg);
+          break;
         case "theme":
           await this.host.commands().theme();
           break;

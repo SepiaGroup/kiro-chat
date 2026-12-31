@@ -252,6 +252,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return panels.length === 1 ? this.tabs.get(panels[0]) : undefined;
   }
 
+  /** The extension's settings changed (here or on VS Code's Settings page): update every open Settings panel. */
+  pushExtSettings(): void {
+    this.chats().forEach((c) => c.pushExtSettings());
+  }
+
   /** Every open chat: the panel view's and each tab's. */
   chats(): ChatSession[] {
     return [...(this.panelChat ? [this.panelChat] : []), ...this.tabs.values()];

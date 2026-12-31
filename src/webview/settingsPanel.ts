@@ -29,6 +29,23 @@ const contentSel = byId("sel-content") as HTMLSelectElement;
 const remoteChk = byId("chk-remote") as HTMLInputElement;
 const remoteLinkRow = byId("remote-link-row");
 
+// The extension's own settings (not the engine's): each checkbox is one kiroChat.* setting.
+const extChecks: Array<[string, HTMLInputElement]> = [
+  ["shareDiagnostics", byId("chk-diag") as HTMLInputElement],
+  ["diagnosticsIncludeWarnings", byId("chk-diag-warn") as HTMLInputElement],
+  ["diagnosticsIncludeSource", byId("chk-diag-src") as HTMLInputElement],
+];
+
+/** The extension's settings as they are now (also after a change in VS Code's Settings page). */
+const diagScopeSel = byId("sel-diag-scope") as HTMLSelectElement;
+
+export function setExtSettings(values: Record<string, unknown>): void {
+  for (const [key, box] of extChecks) {
+    box.checked = values[key] === true;
+  }
+  diagScopeSel.value = values.diagnosticsScope === "open" ? "open" : "workspace";
+}
+
 /** Whether remote access is on, as the checkbox and the link button show it. */
 export function setRemoteState(running: boolean): void {
   remoteChk.checked = running;
@@ -87,6 +104,18 @@ export function initSettingsPanel(): void {
   });
   byId("btn-remote-link").addEventListener("click", () => {
     vscode.postMessage({ type: "remoteLink" });
+  });
+
+  for (const [key, box] of extChecks) {
+    box.addEventListener("change", () => {
+      vscode.postMessage({ type: "setExtSetting", key, value: box.checked });
+    });
+  }
+  diagScopeSel.addEventListener("change", () => {
+    vscode.postMessage({ type: "setExtSetting", key: "diagnosticsScope", value: diagScopeSel.value });
+  });
+  byId("btn-ext-settings").addEventListener("click", () => {
+    vscode.postMessage({ type: "openExtSettings" });
   });
 
   autopilotChk.addEventListener("change", () => {

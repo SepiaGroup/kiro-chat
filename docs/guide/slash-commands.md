@@ -30,11 +30,15 @@ Commands follow kiro-cli: `/help`, `/clear`, `/new`, `/chat new|save|load`,
 `/reply`, `/paste`, `/spawn`, `/context`, `/knowledge`, `/model`, `/effort`,
 `/agent` (incl. `create`/`edit`), `/plan`, `/prompts`, `/tools`, `/autopilot`,
 `/mcp`, `/hooks`, `/code`, `/config`, `/set`, `/usage`, `/stats`, `/changelog`,
-`/settings`, `/theme`, `/restart`, `/login`, `/remote`, `/cls`, `/quit`.
+`/settings`, `/diagnostics`, `/theme`, `/restart`, `/login`, `/remote`, `/cls`, `/quit`.
 
 After a command the menu suggests subcommands and values (`/context ` shows
 add, remove, clear and show; `/model ` lists models).
 
+- `/diagnostics` is not a kiro-cli command; it belongs to this extension.
+  `/diagnostics` shows the diagnostics settings and what the next prompt would
+  carry. `/diagnostics on|off`, `warnings on|off`, `source on|off` and
+  `scope workspace|open` change them. It works in chat tabs too, but not from a remote device.
 - `/guide`, `/goal` and `/voice` aren't available (the engine or this machine
   can't support them) and say so.
 - `/rewind` undoes the agent's file changes after that point, so it asks first.

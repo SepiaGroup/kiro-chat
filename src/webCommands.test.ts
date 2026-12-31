@@ -86,5 +86,14 @@ test("remote: only an allow-list runs; what acts on the Mac is refused with a re
 test("every command is decided: allowed from a remote device, or listed as refused", () => {
   // A new command is refused for a remote device until it is added to the allow-list, so this lists what is refused today.
   const refusedNames = COMMANDS.filter((c) => !c.unavailable && !TAB_UNAVAILABLE[c.name] && remoteCheck(c.name, "").ok === false).map((c) => c.name).sort();
-  assert.deepEqual(refusedNames, ["copy", "login", "remote", "settings", "theme", "transcript"]);
+  // /diagnostics writes this Mac's settings, so a device may not run it.
+  assert.deepEqual(refusedNames, ["copy", "diagnostics", "login", "remote", "settings", "theme", "transcript"]);
+});
+
+
+test("/diagnostics runs in a chat tab and is refused for a remote device", () => {
+  assert.deepEqual(routeSlash("/diagnostics warnings on", engine), { kind: "run", name: "diagnostics", arg: "warnings on", text: "/diagnostics warnings on" });
+  assert.equal((routeSlash("/diagnostics on", engine, true) as { kind: string }).kind, "unavailable");
+  assert.ok(tabCommandList().some((c) => c.name === "diagnostics"));
+  assert.ok(!tabCommandList(true).some((c) => c.name === "diagnostics"));
 });

@@ -186,6 +186,11 @@ html {
   display: none !important;
 }
 
+/* So are the extension's own settings (diagnostics): a device may not change this Mac's settings. */
+.remote-page .settings-ext {
+  display: none !important;
+}
+
 .remote-gate.hidden,
 .remote-bar.hidden {
   display: none;

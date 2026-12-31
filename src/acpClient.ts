@@ -2,7 +2,10 @@
 // Spawns `kiro-cli acp` and speaks JSON-RPC 2.0 over stdio (newline-delimited).
 // stdout = JSON-RPC; stderr = logs. Node-only (child_process); no vscode import.
 
-import { EditorSnapshot, editorContextNotice, editorContextText } from "./editorContext";
+import { DiagnosticsSource, isGeneratedPath, NO_DIAGNOSTICS_TEXT, NOT_FINAL_TEXT, STILL_ANALYZING } from "./diagnosticsContext";
+import { EditedFiles } from "./editedFiles";
+import { EditorSnapshot, editorContextNotice, editorContextText, inside } from "./editorContext";
+import { waitForQuiet, WaitResult } from "./quietWait";
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import { EventEmitter } from "events";
 import { JsonLineParser, lineSplitter } from "./jsonLineParser";
@@ -30,6 +33,13 @@ export interface AcpClientOptions {
    * when they changed since the last prompt. Leave out to send nothing.
    */
   editorContext?: () => EditorSnapshot;
+  /**
+   * Live editor diagnostics (compiler and analyzer errors), added to a prompt
+   * as a context item when there are some. Leave out to send nothing.
+   */
+  diagnostics?: DiagnosticsSource;
+  /** Override the wait for a language server after the agent edits files (tests). */
+  diagnosticsWaitMs?: { minMs: number; quietMs: number; maxMs: number; slowAfterMs: number };
 }
 
 type PendingResolver = {
@@ -58,6 +68,16 @@ const TIMEOUTS_MS: Record<string, number> = {
 const INITIAL_RESPONSE_TIMEOUT_MS = 600_000;
 const QUIET_LOG_AFTER_MS = 30_000;
 
+/**
+ * After the agent edits files, a language server needs a moment to re-analyze
+ * them. A prompt sent within `EDIT_SETTLE_WINDOW_MS` of an edit waits for the
+ * editor's diagnostics to go quiet: at least `minMs` (the server may not have
+ * started yet), then until nothing changed for `quietMs`, at most `maxMs`.
+ * Past `slowAfterMs` the chat says it is waiting, so it doesn't look stuck.
+ */
+const EDIT_SETTLE_WINDOW_MS = 15_000;
+const SETTLE_WAIT = { minMs: 600, quietMs: 400, maxMs: 2500, slowAfterMs: 800 };
+
 /** How long to wait after SIGTERM before SIGKILL on dispose. */
 const KILL_AFTER_MS = 3000;
 
@@ -76,6 +96,16 @@ export class AcpClient extends EventEmitter {
   private pendingQuestions = new Map<RpcId, Question>();
   /** What the model was last told about the editor (so an unchanged editor isn't resent every turn). */
   private lastEditorContext?: string;
+  /** What the model was last told about diagnostics (undefined: nothing, or all fixed and said so). */
+  private lastDiagnostics?: string;
+  /** The files the agent edited in this chat, from its tool events. */
+  private readonly edited: EditedFiles;
+  /** `session/load` is replaying old history: those tool calls are not new edits. */
+  private replaying = false;
+  /** The wait for the language server after the latest edit is done. */
+  private settled = true;
+  /** Set while a prompt waits for the language server; aborted by `cancel()`. */
+  private waitAbort?: AbortController;
   /** Messages sent while a reply runs that the agent has not read yet (engine message ids). */
   private queuedSteers = new Set<string>();
   private steerSeq = 0;
@@ -90,6 +120,12 @@ export class AcpClient extends EventEmitter {
     // On v3 the engine can't be told to autopilot via flags, so we emulate it
     // client-side by auto-approving permission requests.
     this.autoApprove = Boolean(opts.trustAllTools);
+    this.edited = new EditedFiles(opts.cwd);
+  }
+
+  /** The files the agent edited in this chat (absolute paths, oldest edit first), for `/diagnostics`. */
+  editedFiles(): string[] {
+    return this.edited.list();
   }
 
   get currentSessionId(): string | undefined {
@@ -199,11 +235,18 @@ export class AcpClient extends EventEmitter {
 
   /** Load/resume an existing session by id. */
   async loadSession(sessionId: string): Promise<void> {
-    await this.request("session/load", {
-      sessionId,
-      cwd: this.opts.cwd,
-      mcpServers: [],
-    });
+    // The engine replays the old history as updates before it answers. Edits in
+    // it were made in an earlier run, so they are not "just edited" now.
+    this.replaying = true;
+    try {
+      await this.request("session/load", {
+        sessionId,
+        cwd: this.opts.cwd,
+        mcpServers: [],
+      });
+    } finally {
+      this.replaying = false;
+    }
     this.sessionId = sessionId;
     this.emit("event", { kind: "sessionId", sessionId } as ChatEvent);
   }
@@ -238,16 +281,23 @@ export class AcpClient extends EventEmitter {
     // Always report the end of the turn, so the UI leaves its busy state.
     let status = "error";
     let stopReason: string | undefined;
-    const watchdog = this.startWatchdog();
+    let watchdog: { failed: Promise<never>; stop: () => void } | undefined;
     this.running = true;
     try {
+      // Cancelled while waiting for the language server: the prompt is not sent.
+      if (!(await this.addDiagnostics(prompt))) {
+        status = "cancelled";
+        stopReason = "cancelled";
+        return;
+      }
+      watchdog = this.startWatchdog();
       const turn = this.request("session/prompt", { sessionId: this.sessionId, prompt, ...(meta ? { _meta: meta } : {}) });
       turn.catch(() => undefined); // if the watchdog wins, a late failure isn't "unhandled"
       const res = (await Promise.race([turn, watchdog.failed])) as { stopReason?: unknown } | undefined;
       stopReason = typeof res?.stopReason === "string" ? res.stopReason : undefined;
       status = stopReason === "cancelled" ? "cancelled" : stopReason === "refusal" ? "error" : "success";
     } finally {
-      watchdog.stop();
+      watchdog?.stop();
       this.running = false;
       // Nobody can answer approvals the turn left open (cancelled, or finished early).
       this.pendingPermissions.clear();
@@ -274,6 +324,97 @@ export class AcpClient extends EventEmitter {
     this.emit("event", { kind: "notice", text: editorContextNotice(snap, this.opts.cwd) } as ChatEvent);
   }
 
+  /** The agent edited files a moment ago and the language server has not been waited for yet. */
+  private needsSettle(): boolean {
+    const sinceEdit = this.edited.sinceLastEdit();
+    return !this.settled && sinceEdit !== undefined && sinceEdit < EDIT_SETTLE_WINDOW_MS;
+  }
+
+  /**
+   * Wait for the language server after an edit (once per edit). Only changes to
+   * files in the chat's folder count: a noisy server elsewhere must not keep the
+   * wait going. If `ctl` aborts it, the next prompt waits again.
+   */
+  private async settle(source: DiagnosticsSource, ctl: AbortController): Promise<WaitResult> {
+    this.settled = true;
+    const result = await waitForQuiet(
+      (cb) =>
+        source.onChange((files) => {
+          if (files.some((f) => inside(this.opts.cwd, f) && !isGeneratedPath(f))) {
+            cb();
+          }
+        }),
+      {
+        ...(this.opts.diagnosticsWaitMs ?? SETTLE_WAIT),
+        onSlow: () => this.emit("event", { kind: "notice", text: "Waiting for the language server's diagnostics…" } as ChatEvent),
+        signal: ctl.signal,
+      }
+    );
+    if (result === "aborted") {
+      this.settled = false;
+    }
+    return result;
+  }
+
+  /**
+   * Live diagnostics as a context item, only when they differ from what the
+   * model was last told. Waits a moment first if the agent just edited files.
+   * Resolves false when the user cancelled during that wait.
+   */
+  private async addDiagnostics(prompt: Array<Record<string, unknown>>): Promise<boolean> {
+    const source = this.opts.diagnostics;
+    if (!source) {
+      return true;
+    }
+    if (!source.enabled()) {
+      this.lastDiagnostics = undefined; // turned off: when it is on again, tell the model afresh
+      return true;
+    }
+    let incomplete = false;
+    if (this.needsSettle()) {
+      const ctl = new AbortController();
+      this.waitAbort = ctl;
+      try {
+        const result = await this.settle(source, ctl);
+        if (result === "aborted") {
+          return false;
+        }
+        incomplete = result === "timeout";
+      } finally {
+        this.waitAbort = undefined;
+      }
+    }
+    const report = source.report(this.edited.list());
+    let text = report.text;
+    let notice = report.notice;
+    if (!text) {
+      if (!this.lastDiagnostics) {
+        return true; // nothing now and nothing reported before
+      }
+      if (incomplete) {
+        // The language server may not have caught up: don't say the earlier errors are fixed. Keep
+        // `lastDiagnostics`, so "none now" still goes out once it is true.
+        prompt.push({ type: "resource", resource: { uri: "vscode-diagnostics", mimeType: "text/plain", text: NOT_FINAL_TEXT } });
+        this.emit("event", { kind: "notice", text: "No diagnostics yet: the language server was still analyzing." } as ChatEvent);
+        return true;
+      }
+      text = NO_DIAGNOSTICS_TEXT;
+      notice = "No diagnostics now.";
+    }
+    if (text === this.lastDiagnostics) {
+      return true;
+    }
+    this.lastDiagnostics = report.text;
+    prompt.push({
+      type: "resource",
+      resource: { uri: "vscode-diagnostics", mimeType: "text/plain", text: incomplete && report.text ? `${text}\n${STILL_ANALYZING}` : text },
+    });
+    if (notice) {
+      this.emit("event", { kind: "notice", text: incomplete ? `${notice} The language server was still analyzing.` : notice } as ChatEvent);
+    }
+    return true;
+  }
+
   /** A reply is running (a message typed now can steer it). */
   get turnRunning(): boolean {
     return this.running;
@@ -292,6 +433,9 @@ export class AcpClient extends EventEmitter {
   async steer(text: string): Promise<void> {
     if (!this.running) {
       throw new Error("No reply is running, so there is nothing to steer.");
+    }
+    if (this.waitAbort) {
+      throw new Error("The reply is about to start. Send that message again in a moment.");
     }
     const mentions = expandFileMentions(text, this.opts.cwd);
     for (const s of mentions.skipped) {
@@ -478,6 +622,11 @@ export class AcpClient extends EventEmitter {
    * v3: the pending session/prompt resolves with stopReason "cancelled".
    */
   cancel(): void {
+    // Still waiting for the language server: nothing was sent, so just stop the wait.
+    if (this.waitAbort) {
+      this.waitAbort.abort();
+      return;
+    }
     this.dropQuestions(true);
     if (this.sessionId) {
       this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
@@ -646,6 +795,9 @@ export class AcpClient extends EventEmitter {
         if (ev.kind === "steer") {
           this.onSteerEvent(ev);
           continue;
+        }
+        if (!this.replaying && this.edited.note(ev)) {
+          this.settled = false; // the next prompt waits for the language server
         }
         this.emit("event", ev);
       }

@@ -8,6 +8,9 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { AcpClient } from "../acpClient";
+import { diagnosticsPreview, diagnosticsSettings, extSettings, writeExtSetting } from "../config";
+import { describeSettings } from "../diagnosticsContext";
+import { DIAGNOSTICS_USAGE, parseDiagnosticsArg } from "../extSettings";
 import { errorMessage } from "../format";
 import { homeRest } from "../homePath";
 import { terminalLaunch } from "../shellCommand";
@@ -706,6 +709,38 @@ export class TerminalCommands {
   async settings(): Promise<void> {
     await vscode.commands.executeCommand("workbench.action.openSettings", "kiroChat");
     this.host.print(style.gray("Opened the Kiro Chat settings. Session settings are in /config."));
+  }
+
+  /** /diagnostics: show the settings and what the next prompt would carry, or change a setting. */
+  async diagnostics(arg: string): Promise<void> {
+    const cmd = parseDiagnosticsArg(arg);
+    if (cmd.kind === "usage") {
+      this.host.print(style.gray(DIAGNOSTICS_USAGE));
+      return;
+    }
+    if (cmd.kind === "set") {
+      await writeExtSetting(cmd);
+      const now = extSettings()[cmd.key];
+      const says =
+        cmd.key === "diagnosticsScope"
+          ? `Diagnostics cover ${now === "open" ? "the open files only" : "the whole folder"}.`
+          : `${{ shareDiagnostics: "Diagnostics for the agent are", diagnosticsIncludeWarnings: "Warnings are", diagnosticsIncludeSource: "Source lines are" }[cmd.key]} ${now ? "on" : "off"}.`;
+      this.host.print(style.gray(says));
+      if (now !== cmd.value) {
+        this.host.print(style.yellow("This workspace sets it differently, so your change doesn't apply here. See /settings."));
+      }
+      return;
+    }
+    const enabled = extSettings().shareDiagnostics;
+    let edited: string[] = [];
+    try {
+      edited = this.host.client().editedFiles();
+    } catch {
+      // The engine isn't running yet: no files were edited in this chat.
+    }
+    const lines = describeSettings(enabled, diagnosticsSettings());
+    const text = diagnosticsPreview(this.host.cwd(), edited);
+    this.host.print([style.bold(lines[0]), style.gray(lines[1]), "", ...(text ? [style.bold("The next prompt would carry:"), sanitize(text)] : [style.gray("Nothing to send now: no errors in the open files or the files the agent edited.")]), ...(enabled ? [] : ["", style.gray("It is off, so nothing is sent. Turn it on with /diagnostics on.")])].join("\n"));
   }
 
   async theme(): Promise<void> {

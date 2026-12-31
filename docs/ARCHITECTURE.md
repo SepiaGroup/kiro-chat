@@ -58,6 +58,11 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 ├─ approvalRules.ts  approval rule choices + folder checks (shared with the webview)
 ├─ questions.ts      the agent's questions: parse `_kiro/userInput`, build the answer text
 ├─ editorContext.ts  open/active editor files as a prompt context item (paths only, off by default)
+├─ diagnosticsContext.ts  the editor's errors as a prompt context item: filter (open + edited files, severity, source, no bin/obj/generated), group by file, merge repeats, caps, text, notice; the `DiagnosticsSource` interface (pure)
+├─ editedFiles.ts    files the agent edited, from its tool events (pure)
+├─ quietWait.ts      wait for change events to go quiet, with a floor, a ceiling and a "slow" callback (pure)
+├─ extSettings.ts    the extension settings a chat may change (allow-list, validation) and the `/diagnostics` argument parser (pure)
+├─ diagnosticsAdvice.ts  what to tell a C# user whose background analysis covers only open files (pure)
 ├─ fileMentions.ts   `@file:path` → <attached_file> text in the prompt
 ├─ eventMapper.ts    engine updates → normalized ChatEvent (types.ts)
 ├─ uiTargets.ts      the screens one chat shows on (desktop webview, remote browsers): who gets what, when
@@ -81,7 +86,7 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 ├─ sessionList.ts    which saved sessions Resume offers (both UIs)
 ├─ format.ts         small shared formatters (also used by the webview)
 ├─ cli.ts            find kiro-cli, run it, sanitized env
-└─ config.ts         reads kiroChat.* settings
+└─ config.ts         reads kiroChat.* settings; writes the few the ⚙ panel and `/diagnostics` may change (`setExtSetting`, desktop page only, `remotePolicy` refuses it); maps VS Code's diagnostics to the pure snapshot and reads source lines
 
 webview/ (bundled to media/webview.js, runs inside the webview)
 ├─ main.ts           startup, composer, busy/starting state, routes host messages
@@ -402,6 +407,23 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   prompts and steering documents, never for a chat prompt (verified live: they
   are not expanded in user text), so we don't answer them. Its own environment
   note says no files are open, hence the sentence in our text.
+- Diagnostics: a `resource` block with `uri: "vscode-diagnostics"` and `text`
+  reaches the model like the editor-context one (verified live: the agent read
+  an identifier out of it). `AcpClient.addDiagnostics` adds it when
+  `DiagnosticsSource.enabled()` is true and the text changed since the last
+  prompt. If everything reported has been fixed, a "none now" block goes out
+  once. `config.ts` implements the source from `vscode.languages.getDiagnostics`
+  for the whole folder (`kiroChat.diagnosticsScope` `workspace`, the default) or only the open tabs (`open`); files the agent edited (`EditedFiles`, fed from
+  `toolCall`/`toolUpdate` events with an `edit`/`delete`/`move` kind or a diff) are listed first and labelled, then open files, then the rest. They also decide when a prompt waits for the language server.
+  Which tool kind the engine gives its file-writing tools was not checked live;
+  the diff in the event counts as well, so edits show up either way.
+  After an edit, a prompt within 15 s waits for `onDidChangeDiagnostics` to go
+  quiet (at least 0.6 s, quiet for 0.4 s, at most 2.5 s; the chat says so past
+  0.8 s) because Roslyn needs a moment. `waitForQuiet` says why it ended (`quiet`, `timeout`, `aborted`): after a timeout the block gets a "may be incomplete" line and "none now" is replaced by "none yet" (the earlier errors may not be fixed), after an abort the next prompt waits again. Only `onDidChangeDiagnostics` events for files inside the chat's folder (and not build output) count, so a noisy server elsewhere can't keep the wait going. `cancel()` during that wait aborts it
+  and the prompt is never sent (nothing reaches the engine, so no
+  `session/cancel`). While it waits `running` is already true, so `steer()` is
+  refused with a message. The engine's own `get_diagnostics` client tool is not
+  used yet (plan: `docs/LSP-PLAN.md`).
 - Errors: a failing turn puts its text into the reply as an
   `agent_message_chunk` (`abortedWithError`) and `session/prompt` may reject.
   For `InsufficientModelCapacityError` and `HighLoadError` the engine also sends
