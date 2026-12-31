@@ -11,7 +11,8 @@ import {
   RawDiagnostic,
 } from "./diagnosticsContext";
 import { backgroundAnalysisAdvice } from "./diagnosticsAdvice";
-import { EditorSnapshot, inside, pathKey, pickEditorContext } from "./editorContext";
+import { buildToolResponse } from "./diagnosticsTool";
+import { EditorSnapshot, inside, insideReal, pathKey, pickEditorContext } from "./editorContext";
 import { DIAGNOSTICS_SCOPES, DiagnosticsScope, ExtSettingChange, ExtSettings } from "./extSettings";
 import { EngineSetting, InteractionMode } from "./types";
 
@@ -28,6 +29,7 @@ export interface RawConfig {
   diagnosticsIncludeSource: boolean;
   diagnosticsScope: DiagnosticsScope;
   diagnosticsSources: string[];
+  diagnosticsAgentHint: boolean;
 }
 
 export function readConfig(): RawConfig {
@@ -44,6 +46,7 @@ export function readConfig(): RawConfig {
     diagnosticsIncludeWarnings: c.get<boolean>("diagnosticsIncludeWarnings", false),
     diagnosticsIncludeSource: c.get<boolean>("diagnosticsIncludeSource", true),
     diagnosticsScope: DIAGNOSTICS_SCOPES.find((s) => s === c.get<string>("diagnosticsScope", "workspace")) ?? "workspace",
+    diagnosticsAgentHint: c.get<boolean>("diagnosticsAgentHint", true),
     diagnosticsSources: c.get<unknown[]>("diagnosticsSources", []).filter((s): s is string => typeof s === "string"),
   };
 }
@@ -124,7 +127,7 @@ function codeText(code: vscode.Diagnostic["code"]): string | undefined {
 const MAX_SOURCE_FILE_BYTES = 1_000_000;
 
 /** Source lines for one report: from the open editor if the file is open, else from disk, each file read once. */
-function sourceLineReader(): (file: string, line: number) => string | undefined {
+function sourceLineReader(cwd: string): (file: string, line: number) => string | undefined {
   const files = new Map<string, (line: number) => string | undefined>();
   const open = (file: string): ((line: number) => string | undefined) => {
     const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "file" && pathKey(d.uri.fsPath) === pathKey(file));
@@ -132,7 +135,8 @@ function sourceLineReader(): (file: string, line: number) => string | undefined 
       return (n) => (n >= 0 && n < doc.lineCount ? doc.lineAt(n).text : undefined);
     }
     try {
-      if (fs.statSync(file).size > MAX_SOURCE_FILE_BYTES) {
+      // A link inside the folder that points outside it must not make a file elsewhere readable.
+      if (!insideReal(cwd, file, fs.realpathSync) || fs.statSync(file).size > MAX_SOURCE_FILE_BYTES) {
         return () => undefined;
       }
       const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
@@ -175,6 +179,8 @@ function rawDiagnostic(file: string, d: vscode.Diagnostic): RawDiagnostic {
     file,
     line: d.range.start.line,
     character: d.range.start.character,
+    endLine: d.range.end.line,
+    endCharacter: d.range.end.character,
     severity: severityOf(d.severity),
     message: d.message,
     source: d.source,
@@ -204,14 +210,25 @@ function diagnosticsInput(cwd: string, edited: string[], scope: DiagnosticsScope
 export function diagnosticsSourceFor(cwd: string): DiagnosticsSource {
   return {
     enabled: () => readConfig().shareDiagnostics,
-    report: (edited) => buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader()),
+    agentHint: () => readConfig().diagnosticsAgentHint,
+    report: (edited) => buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader(cwd)),
+    forFiles: (paths) => {
+      const settings = diagnosticsSettings();
+      return buildToolResponse(
+        paths,
+        cwd,
+        { includeSource: settings.includeSource, sources: settings.sources },
+        (file) => vscode.languages.getDiagnostics(vscode.Uri.file(file)).map((d) => rawDiagnostic(file, d)),
+        sourceLineReader(cwd)
+      );
+    },
     onChange: (listener) => vscode.languages.onDidChangeDiagnostics((e) => listener(e.uris.filter((u) => u.scheme === "file").map((u) => u.fsPath))),
   };
 }
 
 /** What the next prompt would carry (for `/diagnostics`), ignoring the on/off setting. */
 export function diagnosticsPreview(cwd: string, edited: string[]): string | undefined {
-  return buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader()).text;
+  return buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader(cwd)).text;
 }
 
 const HIDE_ADVICE_KEY = "kiroChat.hideBackgroundAnalysisAdvice";

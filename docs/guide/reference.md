@@ -35,8 +35,9 @@
 | `kiroChat.shareEditorContext` | `false` | Tell the agent which files are open in the editor and which is active (paths only, files inside the chat's folder only). Sent with a prompt when it changed; the chat says so. Ignored in an untrusted workspace. |
 | `kiroChat.shareDiagnostics` | `false` | Send the errors VS Code shows (for example from the C# extension) to the agent with your prompt, only when there are some. Covers the files in the chat's folder (see `kiroChat.diagnosticsScope`). Ignored in an untrusted workspace. |
 | `kiroChat.diagnosticsScope` | `workspace` | `workspace` sends the errors of every file in the chat's folder, like the Problems panel, with files the agent edited first and open files next. `open` sends only the files open in the editor. |
-| `kiroChat.diagnosticsIncludeWarnings` | `false` | Also send warnings. Errors are always sent when diagnostics are on. |
+| `kiroChat.diagnosticsIncludeWarnings` | `false` | Also send warnings with your prompt. Errors are always sent when diagnostics are on. The Get Diagnostics tool the agent can call returns warnings too, whatever this says. |
 | `kiroChat.diagnosticsIncludeSource` | `true` | Send the line of code each diagnostic points to. Turn off to send only the messages. Ignored in an untrusted workspace. |
+| `kiroChat.diagnosticsAgentHint` | `true` | With diagnostics on, tell the agent once per chat (about 60 tokens) to check its changes with the Get Diagnostics tool and then run the project's build. Without it the agent does neither unless you ask. Turn off if your steering files already say so. |
 | `kiroChat.diagnosticsSources` | `[]` | Only send diagnostics from these sources, for example `csharp`. Empty sends all. |
 | `kiroChat.remote.autoStart` | `false` | Start remote access when VS Code starts. Machine setting. |
 | `kiroChat.remote.permissions` | `view`, `prompt`, `approve` | What a paired device may do: `view` chats, `prompt` (send, steer, stop, answer questions), `approve` (allow or deny once). Machine setting. |

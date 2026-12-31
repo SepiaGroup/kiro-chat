@@ -43,7 +43,8 @@ they go into "Engine facts" in `ARCHITECTURE.md`.
   engine sends, and the severity strings it expects.
 - The engine's tool text says that when `get_diagnostics` finds no problems
   there is no need to run a build. That conflicts with the owner's rule that
-  the agent always does a full build after code changes (see part 2).
+  the agent always does a full build after code changes (see part 2; the
+  agent turned out not to build on its own, see "Result of the probe").
 
 ## Part 1: diagnostics in prompts
 
@@ -207,22 +208,27 @@ middle of a long turn, which part 1 cannot do.
   requested paths are validated: relative paths inside the chat's folder
   only, at most 20 paths, the same caps. A path that is not allowed goes in
   `errors`, not a thrown error.
-- Response `message`: neutral ("Editor diagnostics, not a build."). The agent
-  already runs a full build after code changes without being asked, so no
-  instruction is added. Probe: make a C# change with the tool on and check that
-  the agent still builds, although the tool's description says a clean result
-  needs no build. Only if it skips the build, the `message` gets a line saying
-  the full build must still run; if that does not work either, the tool stays
-  off and the docs say why.
+- Response `message`: neutral ("Editor diagnostics, not a build.").
+- **Result of the probe (done, kiro-cli 2.24.1).** The flag is read from
+  `_meta.kiro`; the tool card is "Get Diagnostics" (kind `read`); paths are
+  the model's own strings; extra fields reach the model; the model reads the
+  0-based range correctly. But the agent does not build and does not call the
+  tool after an edit, with the tool on or off, unless told. One sentence in the
+  prompt fixed that (it called get_diagnostics, then built). So the response
+  `message` could not carry the reminder (the agent never calls the tool
+  unprompted). Built instead: a note sent once per chat as a context item
+  (`kiroChat.diagnosticsAgentHint`, default on), worded for whether the tool was
+  offered. The capability is read at `initialize`, so a chat that is already
+  open gets the tool after a window reload; a message offers it when the
+  setting is turned on.
 - Part 2b (decided: yes): `semantic_rename`, answered with VS Code's rename
   provider. It changes files, so it needs its own probe of how the engine's
   Supervised approval flow treats it, and care with unsaved editor buffers.
   `smart_relocate` is skipped: VS Code's import updating on a file move does
   not cover C#.
-- During the part 2 probe, also check the engine's other `_kiro/…` methods
-  (`fs/*`, `search/*`, `terminal/shell_type`, `workspace/*`): which direction
-  each goes and whether any helps this goal. Record the result in Engine
-  facts.
+- Other `_kiro/…` methods: checked by scanning the bundle (see Engine facts in
+  `ARCHITECTURE.md`). None helps this goal; `fs/*` and `search/*` would route
+  the engine's own file access through VS Code, a different feature.
 - Tool calls show in the chat like any tool card; probe how the engine reports
   them (title, kind) so the card reads well.
 - The engine may call it with the session paused on an approval; the handler

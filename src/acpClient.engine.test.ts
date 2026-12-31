@@ -361,18 +361,48 @@ const DIAG_ENGINE = `(msg, send, ask) => {
   }
 }`;
 
+const TOOL_ANSWER = {
+  diagnostics: { "src/a.cs": [{ severity: "error", message: "CS0103: no x", range: { start: { line: 5, character: 4 }, end: { line: 5, character: 5 } } }] },
+  errors: {},
+  message: "1 error, 0 warnings in 1 file.",
+};
+
 function diagSource(): {
   source: import("./diagnosticsContext").DiagnosticsSource;
-  state: { enabled: boolean; text?: string; reportedFor: string[][]; listeners: Set<(files: string[]) => void> };
+  state: {
+    enabled: boolean;
+    text?: string;
+    reportedFor: string[][];
+    listeners: Set<(files: string[]) => void>;
+    toolCalls: string[][];
+    toolFails: boolean;
+    hint: boolean;
+  };
 } {
-  const state = { enabled: true, text: undefined as string | undefined, reportedFor: [] as string[][], listeners: new Set<(files: string[]) => void>() };
+  const state = {
+    enabled: true,
+    text: undefined as string | undefined,
+    reportedFor: [] as string[][],
+    listeners: new Set<(files: string[]) => void>(),
+    toolCalls: [] as string[][],
+    toolFails: false,
+    hint: false, // off in the tests that count the prompt's context items; the note has its own tests
+  };
   return {
     state,
     source: {
       enabled: () => state.enabled,
+      agentHint: () => state.hint,
       report: (edited) => {
         state.reportedFor.push(edited);
         return { text: state.text, notice: state.text ? "Sent diagnostics: 1 error in 1 file." : undefined, errors: 1, warnings: 0, files: 1, omitted: 0 };
+      },
+      forFiles: (paths) => {
+        state.toolCalls.push(paths);
+        if (state.toolFails) {
+          throw new Error("vscode is gone");
+        }
+        return TOOL_ANSWER;
       },
       onChange: (cb) => {
         state.listeners.add(cb);
@@ -482,6 +512,265 @@ test("edits replayed by session/load are not counted as edited now: no label, no
     assert.equal(noticesOf(events).includes("Waiting for the language server's diagnostics…"), false);
     await c.prompt("edit it"); // a real edit after the load still counts
     assert.deepEqual(c.editedFiles(), [join(cli, "src", "a.cs")]);
+  } finally {
+    c.dispose();
+  }
+});
+
+// An engine that, on each prompt, asks the client for diagnostics like its get_diagnostics tool does.
+// It logs the client's capabilities, how long the answer took ("TOOL <ms> <result or error>") and cancels ("CANCEL").
+const TOOL_ENGINE = `async (msg, send, ask) => {
+  (${BASIC})(msg, send, ask);
+  if (msg.method === "initialize") process.stderr.write("INIT " + JSON.stringify(msg.params.clientCapabilities._meta.kiro) + "\\n");
+  if (msg.method === "session/cancel") process.stderr.write("CANCEL\\n");
+  if (msg.method === "session/prompt") {
+    if (JSON.stringify(msg.params.prompt).includes("edit")) {
+      send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit", kind: "edit", locations: [{ path: "src/a.cs" }] } } });
+    }
+    const asked = Date.now();
+    const reply = await ask({ id: "d" + asked, method: "_kiro/tool/get_diagnostics", params: { sessionId: "s1", paths: ["src/a.cs", "../etc"] } });
+    process.stderr.write("TOOL " + (Date.now() - asked) + " " + JSON.stringify(reply.result ?? { error: reply.error.message }) + "\\n");
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+}`;
+
+const toolLine = (logs: string[], n = 0): { ms: number; body: unknown } => {
+  const line = logs.filter((l) => l.startsWith("TOOL "))[n] ?? "";
+  const m = /^TOOL (\d+) (.*)$/.exec(line);
+  assert.ok(m, `no TOOL line ${n} in ${JSON.stringify(logs)}`);
+  return { ms: Number(m[1]), body: JSON.parse(m[2]) };
+};
+
+test("with diagnostics on, the client says it answers get_diagnostics and answers it from the editor", async () => {
+  const cli = fakeEngine("tool-on", TOOL_ENGINE);
+  const { source, state } = diagSource();
+  const { c, logs } = client(cli, undefined, { diagnostics: source });
+  try {
+    await c.start();
+    await c.prompt("hi");
+    await eventually("the engine's report", () => logs.some((l) => l.startsWith("TOOL ")));
+    assert.deepEqual(JSON.parse((logs.find((l) => l.startsWith("INIT ")) ?? "INIT null").slice(5)), { userInput: true, clientToolGetDiagnostics: true });
+    assert.deepEqual(toolLine(logs).body, TOOL_ANSWER);
+    assert.deepEqual(state.toolCalls, [["src/a.cs", "../etc"]]); // the paths as the agent wrote them; checking them is forFiles' job
+  } finally {
+    c.dispose();
+  }
+});
+
+test("with diagnostics off, the capability is not advertised, and a call anyway is refused with a reason", async () => {
+  const cli = fakeEngine("tool-off", TOOL_ENGINE);
+  const { source, state } = diagSource();
+  state.enabled = false;
+  const { c, logs } = client(cli, undefined, { diagnostics: source });
+  try {
+    await c.start();
+    await c.prompt("hi");
+    await eventually("the engine's report", () => logs.some((l) => l.startsWith("TOOL ")));
+    assert.deepEqual(JSON.parse((logs.find((l) => l.startsWith("INIT ")) ?? "INIT null").slice(5)), { userInput: true });
+    assert.match(String((toolLine(logs).body as { error: string }).error), /turned off.*kiroChat\.shareDiagnostics/);
+    assert.deepEqual(state.toolCalls, []);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("without a diagnostics source the client does not advertise it and refuses the call", async () => {
+  const cli = fakeEngine("tool-none", TOOL_ENGINE);
+  const { c, logs } = client(cli);
+  try {
+    await c.start();
+    await c.prompt("hi");
+    await eventually("the engine's report", () => logs.some((l) => l.startsWith("TOOL ")));
+    assert.deepEqual(JSON.parse((logs.find((l) => l.startsWith("INIT ")) ?? "INIT null").slice(5)), { userInput: true });
+    assert.match(String((toolLine(logs).body as { error: string }).error), /turned off/);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("when reading the editor fails, the agent gets a plain error, not the exception text", async () => {
+  const cli = fakeEngine("tool-fail", TOOL_ENGINE);
+  const { source, state } = diagSource();
+  state.toolFails = true;
+  const { c, logs } = client(cli, undefined, { diagnostics: source });
+  try {
+    await c.start();
+    await c.prompt("hi");
+    await eventually("the engine's report", () => logs.some((l) => l.startsWith("TOOL ")));
+    const err = String((toolLine(logs).body as { error: string }).error);
+    assert.match(err, /could not read the editor's diagnostics/);
+    assert.doesNotMatch(err, /vscode is gone/);
+    assert.ok(logs.some((l) => l.includes("get_diagnostics failed: vscode is gone")));
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a get_diagnostics call right after an edit waits for the language server once, then answers at once", async () => {
+  const cli = fakeEngine("tool-wait", TOOL_ENGINE);
+  const { source } = diagSource();
+  const wait = { minMs: 200, quietMs: 50, maxMs: 600, slowAfterMs: 5000 };
+  const { c, logs } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  try {
+    await c.start();
+    await c.prompt("edit it"); // the engine edits src/a.cs, then asks
+    await eventually("the first answer", () => logs.some((l) => l.startsWith("TOOL ")));
+    assert.ok(toolLine(logs, 0).ms >= 180, `waited ${toolLine(logs, 0).ms} ms`);
+    await c.prompt("again"); // nothing new was edited: no wait
+    await eventually("the second answer", () => logs.filter((l) => l.startsWith("TOOL ")).length === 2);
+    assert.ok(toolLine(logs, 1).ms < 150, `waited ${toolLine(logs, 1).ms} ms`);
+  } finally {
+    c.dispose();
+  }
+});
+
+// Two get_diagnostics calls at once, as a model may make them, right after an edit.
+const PARALLEL_ENGINE = `async (msg, send, ask) => {
+  (${BASIC})(msg, send, ask);
+  if (msg.method === "session/prompt") {
+    if (JSON.stringify(msg.params.prompt).includes("edit")) {
+      send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Edit", kind: "edit", locations: [{ path: "src/a.cs" }] } } });
+    }
+    const asked = Date.now();
+    const one = (n) => ask({ id: "p" + n, method: "_kiro/tool/get_diagnostics", params: { sessionId: "s1", paths: ["src/a.cs"] } })
+      .then((reply) => process.stderr.write("TOOL " + (Date.now() - asked) + " " + JSON.stringify(reply.result ?? { error: reply.error.message }) + "\\n"));
+    await Promise.all([one(1), one(2)]);
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+}`;
+
+test("two get_diagnostics calls at once after an edit both wait for the one wait, not only the first", async () => {
+  const cli = fakeEngine("tool-parallel", PARALLEL_ENGINE);
+  const { source } = diagSource();
+  const wait = { minMs: 300, quietMs: 50, maxMs: 600, slowAfterMs: 5000 };
+  const { c, logs } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    await eventually("both answers", () => logs.filter((l) => l.startsWith("TOOL ")).length === 2);
+    assert.ok(toolLine(logs, 0).ms >= 270, `first waited ${toolLine(logs, 0).ms} ms`);
+    assert.ok(toolLine(logs, 1).ms >= 270, `second waited ${toolLine(logs, 1).ms} ms`);
+    assert.deepEqual(toolLine(logs, 0).body, TOOL_ANSWER);
+    assert.deepEqual(toolLine(logs, 1).body, TOOL_ANSWER);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a get_diagnostics answer after a wait that ran out says the server was still analyzing", async () => {
+  const cli = fakeEngine("tool-timeout", TOOL_ENGINE);
+  const { source, state } = diagSource();
+  const wait = { minMs: 50, quietMs: 50, maxMs: 300, slowAfterMs: 5000 };
+  const { c, logs } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  const noise = setInterval(() => state.listeners.forEach((l) => l([join(cli, "src", "a.cs")])), 20);
+  try {
+    await c.start();
+    await c.prompt("edit it");
+    await eventually("the answer", () => logs.some((l) => l.startsWith("TOOL ")));
+    const body = toolLine(logs).body as { message: string; diagnostics: unknown };
+    assert.match(body.message, /still analyzing.*may be incomplete/);
+    assert.deepEqual(body.diagnostics, TOOL_ANSWER.diagnostics);
+  } finally {
+    clearInterval(noise);
+    c.dispose();
+  }
+});
+
+test("cancelling while get_diagnostics waits still cancels the turn and answers the tool", async () => {
+  const cli = fakeEngine("tool-cancel", TOOL_ENGINE);
+  const { source } = diagSource();
+  const wait = { minMs: 5000, quietMs: 50, maxMs: 5000, slowAfterMs: 5000 };
+  const { c, logs } = client(cli, undefined, { diagnostics: source, diagnosticsWaitMs: wait });
+  try {
+    await c.start();
+    const turn = c.prompt("edit it");
+    await new Promise((r) => setTimeout(r, 300)); // the engine has edited and asked; the client is waiting
+    c.cancel();
+    await turn;
+    await eventually("the engine to get the cancel", () => logs.includes("CANCEL"));
+    await eventually("the tool's answer", () => logs.some((l) => l.startsWith("TOOL ")));
+    assert.deepEqual(toolLine(logs).body, { error: "Cancelled." });
+  } finally {
+    c.dispose();
+  }
+});
+
+test("the agent is told once per chat to check its changes and build, with the tool named when it is offered", async () => {
+  const cli = fakeEngine("hint", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.hint = true;
+  state.text = "ERR1";
+  const { c, events } = client(cli, undefined, { diagnostics: source });
+  try {
+    await c.start();
+    await c.prompt("one");
+    const first = sentResources(events);
+    assert.deepEqual(first.map((r) => r.resource.uri), ["vscode-diagnostics-note", "vscode-diagnostics"]);
+    assert.match(first[0].resource.text, /get_diagnostics tool.*run the project's build/);
+    assert.ok(noticesOf(events).includes("Told the agent to check its changes with get_diagnostics and then build."));
+    state.text = "ERR2";
+    await c.prompt("two");
+    assert.deepEqual(sentResources(events).map((r) => r.resource.uri), ["vscode-diagnostics"], "the note is sent once");
+  } finally {
+    c.dispose();
+  }
+});
+
+test("the note goes out on the first prompt even when there are no errors, and not when its setting is off", async () => {
+  const on = diagSource();
+  on.state.hint = true;
+  const off = diagSource();
+  const results: string[][] = [];
+  for (const [name, d] of [["hint-on", on], ["hint-off", off]] as const) {
+    const cli = fakeEngine(name, DIAG_ENGINE);
+    const { c, events } = client(cli, undefined, { diagnostics: d.source });
+    try {
+      await c.start();
+      await c.prompt("one");
+      results.push(sentResources(events).map((r) => r.resource.uri));
+    } finally {
+      c.dispose();
+    }
+  }
+  assert.deepEqual(results, [["vscode-diagnostics-note"], []]);
+});
+
+test("diagnostics turned on after the chat started: the note leaves out the tool and says to reload", async () => {
+  const cli = fakeEngine("hint-late", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  state.hint = true;
+  state.enabled = false;
+  const { c, events } = client(cli, undefined, { diagnostics: source });
+  try {
+    await c.start(); // the engine was not told about the tool
+    state.enabled = true;
+    await c.prompt("one");
+    const note = sentResources(events)[0].resource.text;
+    assert.doesNotMatch(note, /get_diagnostics/);
+    assert.match(note, /run the project's build/);
+    assert.ok(noticesOf(events).some((n) => /reload the window/.test(n)));
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a prompt cancelled while waiting for the language server does not use up the note", async () => {
+  const cli = fakeEngine("hint-cancel", DIAG_ENGINE);
+  const { source, state } = diagSource();
+  const { c, events } = client(cli, undefined, {
+    diagnostics: source,
+    diagnosticsWaitMs: { minMs: 5000, quietMs: 50, maxMs: 5000, slowAfterMs: 5000 },
+  });
+  try {
+    await c.start();
+    await c.prompt("edit it"); // the agent edits a file: the next prompt waits
+    state.hint = true;
+    const second = c.prompt("next");
+    await new Promise((r) => setTimeout(r, 50));
+    c.cancel();
+    await second;
+    await c.prompt("third");
+    assert.deepEqual(sentResources(events).map((r) => r.resource.uri), ["vscode-diagnostics-note"]);
   } finally {
     c.dispose();
   }
