@@ -12,10 +12,13 @@ import {
   DiagnosticsSource,
   RawDiagnostic,
 } from "./diagnosticsContext";
+import { fsListDir } from "./fsListDir";
 import { backgroundAnalysisAdvice } from "./diagnosticsAdvice";
 import { buildToolResponse } from "./diagnosticsTool";
 import { EditorSnapshot, inside, insideReal, pathKey, pickEditorContext } from "./editorContext";
 import { DIAGNOSTICS_SCOPES, DiagnosticsScope, ExtSettingChange, ExtSettings } from "./extSettings";
+import { AutoKey, inOpenFolder, isAutoKey, parseAutoValue, resolveAuto } from "./folderDefaults";
+import { findProjectFile } from "./lspCheck";
 import { ChangedFile, findSymbol, RenamePlan, RenameRequest, RenameSource } from "./renameTool";
 import { EngineSetting, InteractionMode } from "./types";
 
@@ -27,13 +30,10 @@ export interface RawConfig {
   autopilot: boolean;
   enterToSend: boolean;
   shareEditorContext: boolean;
-  shareDiagnostics: boolean;
   diagnosticsIncludeWarnings: boolean;
   diagnosticsIncludeSource: boolean;
   diagnosticsScope: DiagnosticsScope;
   diagnosticsSources: string[];
-  diagnosticsAgentHint: boolean;
-  semanticRename: boolean;
 }
 
 export function readConfig(): RawConfig {
@@ -46,32 +46,81 @@ export function readConfig(): RawConfig {
     autopilot: c.get<boolean>("autopilot", false),
     enterToSend: c.get<boolean>("enterToSend", true),
     shareEditorContext: c.get<boolean>("shareEditorContext", false),
-    shareDiagnostics: c.get<boolean>("shareDiagnostics", false),
     diagnosticsIncludeWarnings: c.get<boolean>("diagnosticsIncludeWarnings", false),
     diagnosticsIncludeSource: c.get<boolean>("diagnosticsIncludeSource", true),
     diagnosticsScope: DIAGNOSTICS_SCOPES.find((s) => s === c.get<string>("diagnosticsScope", "workspace")) ?? "workspace",
-    diagnosticsAgentHint: c.get<boolean>("diagnosticsAgentHint", true),
-    semanticRename: c.get<boolean>("semanticRename", false),
     diagnosticsSources: c.get<unknown[]>("diagnosticsSources", []).filter((s): s is string => typeof s === "string"),
   };
 }
 
-/** The settings that the Settings panel and /diagnostics change. */
-export function extSettings(): ExtSettings {
+// --- settings that default to on in C# folders (auto) ---
+
+const projectCache = new Map<string, { at: number; file: string | undefined }>();
+const PROJECT_CACHE_MS = 30_000;
+
+/** The C# solution or project in `cwd` or up to three folders down (relative), cached briefly: it is asked per prompt. */
+export function csharpProjectIn(cwd: string): string | undefined {
+  const hit = projectCache.get(cwd);
+  if (hit && Date.now() - hit.at < PROJECT_CACHE_MS) {
+    return hit.file;
+  }
+  const file = findProjectFile(fsListDir, cwd);
+  projectCache.set(cwd, { at: Date.now(), file });
+  return file;
+}
+
+/** The settings as they apply to `cwd`: a folder's own value wins over the user's (multi-root aware). */
+function folderConfig(cwd: string): vscode.WorkspaceConfiguration {
+  return vscode.workspace.getConfiguration("kiroChat", vscode.Uri.file(cwd));
+}
+
+/**
+ * The C# project that makes `auto` on for a chat in `cwd`: only in an open folder (or inside one). A chat with
+ * no folder runs in the home folder, and a project somewhere below it says nothing about this chat.
+ */
+export function autoCSharpProject(cwd: string): string | undefined {
+  const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  return inOpenFolder(folders, cwd) ? csharpProjectIn(cwd) : undefined;
+}
+
+/** Whether `kiroChat.<key>` (auto, on or off) is on for a chat in `cwd`. */
+export function featureOn(key: AutoKey, cwd: string): boolean {
+  const value = parseAutoValue(folderConfig(cwd).get<unknown>(key, "auto"));
+  return resolveAuto(value, value === "auto" ? autoCSharpProject(cwd) !== undefined : false, vscode.workspace.isTrusted);
+}
+
+/** The settings that the Settings panel and /diagnostics change, as they apply to a chat in `cwd`. */
+export function extSettings(cwd: string): ExtSettings {
   const c = readConfig();
   return {
-    shareDiagnostics: c.shareDiagnostics,
+    shareDiagnostics: featureOn("shareDiagnostics", cwd),
     diagnosticsIncludeWarnings: c.diagnosticsIncludeWarnings,
     diagnosticsIncludeSource: c.diagnosticsIncludeSource,
     diagnosticsScope: c.diagnosticsScope,
-    semanticRename: c.semanticRename,
+    semanticRename: featureOn("semanticRename", cwd),
+    codeIntelligence: codeIntelligenceEnabled(cwd),
+    csharpProject: autoCSharpProject(cwd),
   };
 }
 
-/** Write one of those settings to the user's settings (the caller has checked the key and value). */
-export async function writeExtSetting(change: ExtSettingChange): Promise<void> {
+/**
+ * Write one of those settings (the caller has checked the key and value). The auto settings are saved as
+ * on or off for the chat's folder (its `.vscode/settings.json`), so a change in one folder does not turn
+ * them on or off everywhere; outside any folder they go to the user's settings. The others go where the
+ * value lives now: a workspace value would win over a user value and the change would not show.
+ */
+export async function writeExtSetting(change: ExtSettingChange, cwd: string): Promise<void> {
+  if (isAutoKey(change.key)) {
+    const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(cwd));
+    const value = change.value ? "on" : "off";
+    if (folder) {
+      await vscode.workspace.getConfiguration("kiroChat", folder.uri).update(change.key, value, vscode.ConfigurationTarget.WorkspaceFolder);
+    } else {
+      await vscode.workspace.getConfiguration("kiroChat").update(change.key, value, vscode.ConfigurationTarget.Global);
+    }
+    return;
+  }
   const config = vscode.workspace.getConfiguration("kiroChat");
-  // Where the value lives now: a workspace value would win over a user value and the change would not show.
   const target =
     config.inspect(change.key)?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
   await config.update(change.key, change.value, target);
@@ -215,8 +264,7 @@ function diagnosticsInput(cwd: string, edited: string[], scope: DiagnosticsScope
 /** What a chat in `cwd` tells the engine about the editor's diagnostics. */
 export function diagnosticsSourceFor(cwd: string): DiagnosticsSource {
   return {
-    enabled: () => readConfig().shareDiagnostics,
-    agentHint: () => readConfig().diagnosticsAgentHint,
+    enabled: () => featureOn("shareDiagnostics", cwd),
     report: (edited) => buildDiagnosticsReport(diagnosticsInput(cwd, edited, diagnosticsSettings().scope), diagnosticsSettings(), cwd, sourceLineReader(cwd)),
     forFiles: (paths) => {
       const settings = diagnosticsSettings();
@@ -245,8 +293,8 @@ let advised = false;
  * once per window what to change (and offer to open the settings). The
  * extension never changes those settings itself.
  */
-export function adviseBackgroundAnalysis(context: vscode.ExtensionContext): void {
-  if (advised || !readConfig().shareDiagnostics || context.globalState.get<boolean>(HIDE_ADVICE_KEY)) {
+export function adviseBackgroundAnalysis(context: vscode.ExtensionContext, cwd: string | undefined): void {
+  if (advised || !cwd || !featureOn("shareDiagnostics", cwd) || context.globalState.get<boolean>(HIDE_ADVICE_KEY)) {
     return;
   }
   const dotnet = vscode.workspace.getConfiguration("dotnet");
@@ -286,11 +334,34 @@ export function cleanStaleRenameCopies(): void {
   }
 }
 
+/**
+ * Whether the engine's Code Intelligence tool is turned on for a new chat. Not in an untrusted folder: the
+ * engine runs the commands that `.kiro/settings/lsp.json` names, and that file comes with the folder.
+ */
+export function codeIntelligenceEnabled(cwd: string): boolean {
+  return featureOn("codeIntelligence", cwd) && vscode.workspace.isTrusted;
+}
+
+let csharpLauncherDir: string | undefined;
+
+/** The folder with Kiro Chat's `kiro-roslyn` launcher; extension.ts sets it when the C# extension's Roslyn is there. */
+export function setCSharpLauncherDir(dir: string | undefined): void {
+  csharpLauncherDir = dir;
+}
+
+/**
+ * Folders put first on the engine's PATH for a chat in `cwd`: the launcher, so `kiro-roslyn` in lsp.json is
+ * found. Only with Code intelligence on, since nothing else uses it.
+ */
+export function enginePathFirst(cwd: string): string[] {
+  return csharpLauncherDir && codeIntelligenceEnabled(cwd) ? [csharpLauncherDir] : [];
+}
+
 /** Renaming through VS Code's rename provider (the language server, for example Roslyn), for a chat in `cwd`. */
 export function renameSourceFor(cwd: string): RenameSource {
   const made: string[] = [];
   return {
-    enabled: () => readConfig().semanticRename,
+    enabled: () => featureOn("semanticRename", cwd),
 
     plan: async (req: RenameRequest): Promise<RenamePlan | { error: string }> => {
       let doc: vscode.TextDocument;

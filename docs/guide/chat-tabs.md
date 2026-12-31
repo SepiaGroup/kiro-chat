@@ -57,7 +57,14 @@ elsewhere (for example into the bottom panel) if you prefer.
   agent is told which files are open in VS Code and which is active (paths
   only, inside the chat's folder). It is sent with a prompt when it changed,
   and the chat says so. Works in both chats.
-- **Diagnostics (optional).** With `kiroChat.shareDiagnostics` on (or the
+- **On by default in C# folders.** Diagnostics, Code lookups and Renaming a
+  symbol (below) are `auto`: on when the chat's folder is trusted and has a
+  `.sln`, `.slnx` or `.csproj` (up to three folders down), off elsewhere and
+  when no folder is open. The ⚙ checkboxes, and `/diagnostics on|off`, save
+  `on` or `off` for this folder only (in its `.vscode/settings.json`; that
+  file is often committed, so check your diff). Set the
+  setting to `on` or `off` in your user settings to choose for every folder.
+- **Diagnostics.** With `kiroChat.shareDiagnostics` on (or the
   **Send diagnostics** box in ⚙ Settings, or `/diagnostics on`), the errors
   VS Code shows go to the agent with your prompt, only when there are some.
   They cover every file in the chat's folder, like the Problems panel, so an
@@ -74,14 +81,51 @@ elsewhere (for example into the bottom panel) if you prefer.
   would be sent. Works in both chats.
 
   The agent can also ask for the errors of the files it names while it works
-  (the **Get Diagnostics** tool card), for example right after an edit. Once
-  per chat it is told to do that and then run the project's build
-  (`kiroChat.diagnosticsAgentHint`, on by default); without that note it does
-  neither. The engine learns about the tool when the chat starts, so after
+  (the **Get Diagnostics** tool card), for example right after an edit. It
+  does that, and then runs the project's build, only when told to: the
+  steering file that **Kiro Chat: Set Up C# Language Server** writes
+  (`.kiro/steering/kiro-cli-chat-extension.md`) says so. In another folder, add the same
+  line to a steering file of your own. The engine learns about the tool when the chat starts, so after
   turning diagnostics on, chats that are already open need a window reload
   (a prompt offers it; chat tabs and the side bar chat reopen their session).
   New chats have the tool at once.
-- **Renaming a symbol (optional).** With `kiroChat.semanticRename` on (or
+- **Code lookups with language servers (C#).** With
+  `kiroChat.codeIntelligence` on (or **Code intelligence** in ⚙ Settings) the
+  Kiro engine gives the agent its Code Intelligence tool: definitions,
+  references, symbols and hover text, from language servers the engine starts
+  itself (it cannot share the one VS Code is running). For C# the server is
+  Roslyn from the C# extension (2.142 or newer), started for the engine by
+  Kiro Chat; there is nothing extra to install. Run **Kiro Chat: Set Up C#
+  Language Server** from the Command Palette once per folder. It checks for
+  the C# extension, its Roslyn, the .NET SDK and a solution, tells you what is
+  missing, and after you confirm writes `.kiro/settings/lsp.json` and the
+  steering file `.kiro/steering/kiro-cli-chat-extension.md`. The engine gives that file
+  to the agent in every chat (also in the kiro-cli terminal): use the code
+  tool's C# results as they are, without a text search to check them, rename
+  with Semantic Rename (not the code tool's own rename, which has no review
+  step and can't be undone), and check changed files with Get Diagnostics before building. Without it the
+  agent also ran grep. You can edit or delete it; an existing one is never
+  replaced. If `lsp.json`
+  is already there with other languages, it adds C# and saves it, keeping the
+  rest. If it can't read the file (not JSON, or no `"languages"`), it opens
+  it and puts the C# entry on the clipboard to paste (the question lists that
+  step too). On Windows the entry runs `kiro-roslyn` through `cmd`, so a folder
+  shared between macOS and Windows needs the entry of one of them. The file names `kiro-roslyn`, which only
+  Kiro Chat's engine finds, so it is safe to commit (the kiro-cli terminal
+  says the server is not installed). The first lookup in a chat waits until
+  Roslyn has loaded the solution, a few seconds, so its answer covers every
+  project. If Code intelligence is on and the folder has a C# project that is not set
+  up, a warning says what is missing and has a **Set Up C# Language Server**
+  button (once per window, and again when you turn the setting on). In a
+  folder without C#, the ⚙ panel says lookups use Kiro's built-in language
+  servers that are installed. `/code status` and `/code overview` show what the engine
+  sees (its status lists only the servers it knows by default, not yours).
+  Errors still come from Get Diagnostics, not from this tool. Each chat starts
+  its own server at its first lookup, and it stops when the chat closes. For
+  a solution with 10 projects that was about 640 MB per chat, so close chats
+  you are done with. Chats that never look anything up start none. It is off in an untrusted folder. Open
+  chats get it after a window reload, new ones at once.
+- **Renaming a symbol.** With `kiroChat.semanticRename` on (or
   **Rename symbols** in ⚙ Settings), the agent can rename a method, class or
   variable through the language server, which changes every reference in one
   step. In Supervised mode a card first says what would change ("Rename Greet
@@ -156,7 +200,8 @@ changes** and **Deny with reason…**:
 ![The Settings panel](../images/settings.png)
 
 The panel also has a **Diagnostics** group (Send diagnostics, Include
-warnings and Include source lines) and a **Rename symbols** checkbox. They change the `kiroChat.*` settings
+warnings and Include source lines) and **Rename symbols** and **Code
+intelligence** checkboxes. They change the `kiroChat.*` settings
 (not just this chat), and **More settings…** opens all of them in VS Code.
 A remote device doesn't see this group. **Diagnostics of** chooses the whole
 folder (default) or only the open files.

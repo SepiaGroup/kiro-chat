@@ -62,7 +62,7 @@ async function eventually(what: string, cond: () => boolean, ms = 3000): Promise
 function client(
   folder: string,
   timeoutsMs?: Record<string, number>,
-  extra: Pick<AcpClientOptions, "initialResponseTimeoutMs" | "editorContext" | "diagnostics" | "diagnosticsWaitMs" | "rename" | "trustAllTools"> = {},
+  extra: Pick<AcpClientOptions, "initialResponseTimeoutMs" | "editorContext" | "diagnostics" | "diagnosticsWaitMs" | "rename" | "codeIntelligence" | "trustAllTools"> = {},
   cliPath: string = process.execPath
 ): { c: AcpClient; events: ChatEvent[]; logs: string[] } {
   const c = new AcpClient({ cliPath, engine: "v3", cwd: folder, timeoutsMs, ...extra });
@@ -377,7 +377,6 @@ function diagSource(): {
     listeners: Set<(files: string[]) => void>;
     toolCalls: string[][];
     toolFails: boolean;
-    hint: boolean;
   };
 } {
   const state = {
@@ -387,13 +386,11 @@ function diagSource(): {
     listeners: new Set<(files: string[]) => void>(),
     toolCalls: [] as string[][],
     toolFails: false,
-    hint: false, // off in the tests that count the prompt's context items; the note has its own tests
   };
   return {
     state,
     source: {
       enabled: () => state.enabled,
-      agentHint: () => state.hint,
       report: (edited) => {
         state.reportedFor.push(edited);
         return { text: state.text, notice: state.text ? "Sent diagnostics: 1 error in 1 file." : undefined, errors: 1, warnings: 0, files: 1, omitted: 0 };
@@ -962,82 +959,15 @@ test("cancelling while get_diagnostics waits still cancels the turn and answers 
   }
 });
 
-test("the agent is told once per chat to check its changes and build, with the tool named when it is offered", async () => {
-  const cli = fakeEngine("hint", DIAG_ENGINE);
+test("the prompt carries only the diagnostics, no instructions for the agent (those are in the steering file)", async () => {
+  const cli = fakeEngine("no-note", DIAG_ENGINE);
   const { source, state } = diagSource();
-  state.hint = true;
   state.text = "ERR1";
   const { c, events } = client(cli, undefined, { diagnostics: source });
   try {
     await c.start();
     await c.prompt("one");
-    const first = sentResources(events);
-    assert.deepEqual(first.map((r) => r.resource.uri), ["vscode-diagnostics-note", "vscode-diagnostics"]);
-    assert.match(first[0].resource.text, /get_diagnostics tool.*run the project's build/);
-    assert.ok(noticesOf(events).includes("Told the agent to check its changes with get_diagnostics and then build."));
-    state.text = "ERR2";
-    await c.prompt("two");
-    assert.deepEqual(sentResources(events).map((r) => r.resource.uri), ["vscode-diagnostics"], "the note is sent once");
-  } finally {
-    c.dispose();
-  }
-});
-
-test("the note goes out on the first prompt even when there are no errors, and not when its setting is off", async () => {
-  const on = diagSource();
-  on.state.hint = true;
-  const off = diagSource();
-  const results: string[][] = [];
-  for (const [name, d] of [["hint-on", on], ["hint-off", off]] as const) {
-    const cli = fakeEngine(name, DIAG_ENGINE);
-    const { c, events } = client(cli, undefined, { diagnostics: d.source });
-    try {
-      await c.start();
-      await c.prompt("one");
-      results.push(sentResources(events).map((r) => r.resource.uri));
-    } finally {
-      c.dispose();
-    }
-  }
-  assert.deepEqual(results, [["vscode-diagnostics-note"], []]);
-});
-
-test("diagnostics turned on after the chat started: the note leaves out the tool and says to reload", async () => {
-  const cli = fakeEngine("hint-late", DIAG_ENGINE);
-  const { source, state } = diagSource();
-  state.hint = true;
-  state.enabled = false;
-  const { c, events } = client(cli, undefined, { diagnostics: source });
-  try {
-    await c.start(); // the engine was not told about the tool
-    state.enabled = true;
-    await c.prompt("one");
-    const note = sentResources(events)[0].resource.text;
-    assert.doesNotMatch(note, /get_diagnostics/);
-    assert.match(note, /run the project's build/);
-    assert.ok(noticesOf(events).some((n) => /reload the window/.test(n)));
-  } finally {
-    c.dispose();
-  }
-});
-
-test("a prompt cancelled while waiting for the language server does not use up the note", async () => {
-  const cli = fakeEngine("hint-cancel", DIAG_ENGINE);
-  const { source, state } = diagSource();
-  const { c, events } = client(cli, undefined, {
-    diagnostics: source,
-    diagnosticsWaitMs: { minMs: 5000, quietMs: 50, maxMs: 5000, slowAfterMs: 5000 },
-  });
-  try {
-    await c.start();
-    await c.prompt("edit it"); // the agent edits a file: the next prompt waits
-    state.hint = true;
-    const second = c.prompt("next");
-    await new Promise((r) => setTimeout(r, 50));
-    c.cancel();
-    await second;
-    await c.prompt("third");
-    assert.deepEqual(sentResources(events).map((r) => r.resource.uri), ["vscode-diagnostics-note"]);
+    assert.deepEqual(sentResources(events).map((r) => r.resource.uri), ["vscode-diagnostics"]);
   } finally {
     c.dispose();
   }
@@ -1348,5 +1278,21 @@ test("cancelling a reply that waits on an approval ends it and forgets the appro
     assert.equal(c.turnRunning, false);
   } finally {
     c.dispose();
+  }
+});
+
+test("code intelligence: on, initialize carries the engine's codeIntelligence setting; off, nothing", async () => {
+  for (const on of [true, false]) {
+    const cli = fakeEngine(`code-intel-${on}`, TOOL_ENGINE);
+    const { c, logs } = client(cli, undefined, { codeIntelligence: () => on });
+    try {
+      await c.start();
+      assert.deepEqual(
+        initFlags(logs),
+        on ? { userInput: true, settings: { codeIntelligence: { enabled: true } } } : { userInput: true }
+      );
+    } finally {
+      c.dispose();
+    }
   }
 });

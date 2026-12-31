@@ -25,6 +25,9 @@ const effortRow = byId("effort-row");
 const effortSel = byId("sel-effort") as HTMLSelectElement;
 const memorySel = byId("sel-memory") as HTMLSelectElement;
 const contentSel = byId("sel-content") as HTMLSelectElement;
+// The engine offers these two only in some versions and accounts; a row with an empty list is worse than none.
+const memoryRows = [byId("memory-row"), byId("memory-note")];
+const contentRows = [byId("content-row"), byId("content-note")];
 
 const remoteChk = byId("chk-remote") as HTMLInputElement;
 const remoteLinkRow = byId("remote-link-row");
@@ -35,16 +38,20 @@ const extChecks: Array<[string, HTMLInputElement]> = [
   ["diagnosticsIncludeWarnings", byId("chk-diag-warn") as HTMLInputElement],
   ["diagnosticsIncludeSource", byId("chk-diag-src") as HTMLInputElement],
   ["semanticRename", byId("chk-rename") as HTMLInputElement],
+  ["codeIntelligence", byId("chk-code") as HTMLInputElement],
 ];
 
 /** The extension's settings as they are now (also after a change in VS Code's Settings page). */
 const diagScopeSel = byId("sel-diag-scope") as HTMLSelectElement;
+const codeIntelFolderNote = byId("code-intel-folder");
 
 export function setExtSettings(values: Record<string, unknown>): void {
   for (const [key, box] of extChecks) {
     box.checked = values[key] === true;
   }
   diagScopeSel.value = values.diagnosticsScope === "open" ? "open" : "workspace";
+  // Turned on by hand in a folder without C#: say what it will use instead of a popup.
+  codeIntelFolderNote.classList.toggle("hidden", !(values.codeIntelligence === true && typeof values.csharpProject !== "string"));
 }
 
 /** Whether remote access is on, as the checkbox and the link button show it. */
@@ -168,9 +175,11 @@ export function updateSettings(options: ConfigOptionLike[]): void {
         break;
       case "memoryReflection":
         fillSelect(memorySel, opt);
+        memoryRows.forEach((r) => r.classList.toggle("hidden", memorySel.options.length === 0));
         break;
       case "contentCollection":
         fillSelect(contentSel, opt);
+        contentRows.forEach((r) => r.classList.toggle("hidden", contentSel.options.length === 0));
         break;
       default:
         break;

@@ -214,10 +214,10 @@ test("on Windows the same file is matched however the drive letter and case are 
 });
 
 test("settings are described for /diagnostics", () => {
-  assert.deepEqual(describeSettings(true, { warnings: false, includeSource: true, sources: ["csharp"], scope: "open" }, false), [
+  assert.deepEqual(describeSettings(true, { warnings: false, includeSource: true, sources: ["csharp"], scope: "open" }), [
     "Diagnostics for the agent: on",
-    "  scope: open files only   warnings: off   source lines: on   sources: csharp   agent note: off",
+    "  scope: open files only   warnings: off   source lines: on   sources: csharp",
   ]);
-  assert.match(describeSettings(true, S, true)[1], /scope: whole folder.*agent note: on/);
-  assert.match(describeSettings(false, S, true)[1], /sources: all/);
+  assert.match(describeSettings(true, S)[1], /scope: whole folder/);
+  assert.match(describeSettings(false, S)[1], /sources: all/);
 });

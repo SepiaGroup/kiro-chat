@@ -57,6 +57,19 @@ test("sanitizedEnv keeps the PATH variable under its own name and separator", ()
   assert.equal(sanitizedEnv({}, "darwin").PATH, "");
 });
 
+test("sanitizedEnv puts the given folders first, and leaves out empty ones and ones the separator would split", () => {
+  const mac = sanitizedEnv({ PATH: "/usr/bin:/bin" }, "darwin", ["/store/bin", "", "/odd:dir"]);
+  assert.equal(mac.PATH, "/store/bin:/usr/bin:/bin");
+  assert.equal(sanitizedEnv({}, "darwin", ["/store/bin"]).PATH, "/store/bin");
+  // Windows: `;` separates, so a folder with `:` (a drive letter) is fine and one with `;` is not.
+  const win = sanitizedEnv({ Path: "C:\\a;C:\\b" }, "win32", ["C:\\Users\\me\\store\\bin", "C:\\x;y"]);
+  assert.deepEqual(Object.keys(win), ["Path"]);
+  assert.equal(win.Path, "C:\\Users\\me\\store\\bin;C:\\a;C:\\b");
+  // The Kiro app's own folder is still dropped from the rest.
+  const kiro = sanitizedEnv({ PATH: "/Applications/Kiro.app/Contents/Resources:/bin" }, "darwin", ["/store/bin"]);
+  assert.equal(kiro.PATH, "/store/bin:/bin");
+});
+
 test("on Windows kiro-cli is looked up with the system's where.exe, with a time limit", () => {
   const calls: { cmd: string; args: readonly string[]; timeout?: number }[] = [];
   const fake = ((cmd: string, args: readonly string[], opts: { timeout?: number }) => {

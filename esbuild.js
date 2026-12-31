@@ -20,6 +20,15 @@ const extensionConfig = {
 };
 
 /** @type {import('esbuild').BuildOptions} */
+const roslynGateConfig = {
+  ...extensionConfig,
+  // Run by the engine through the `kiro-roslyn` launcher, outside the extension host.
+  entryPoints: ["src/roslynGateMain.ts"],
+  outfile: "dist/roslynGate.js",
+  external: [],
+};
+
+/** @type {import('esbuild').BuildOptions} */
 const webviewConfig = {
   entryPoints: ["src/webview/main.ts"],
   bundle: true,
@@ -42,6 +51,7 @@ const remoteShimConfig = {
 async function main() {
   const ctxs = await Promise.all([
     esbuild.context(extensionConfig),
+    esbuild.context(roslynGateConfig),
     esbuild.context(webviewConfig),
     esbuild.context(remoteShimConfig),
   ]);

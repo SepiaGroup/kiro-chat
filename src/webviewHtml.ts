@@ -103,21 +103,21 @@ ${opts.headExtra ?? ""}${manifest}${styles}
     <input type="checkbox" id="chk-autopilot" />
   </div>
   <div class="settings-note settings-desktop">Autopilot auto-approves tool actions. Off = Supervised (approve each change).</div>
-  <div class="settings-row settings-desktop">
+  <div class="settings-row settings-desktop hidden" id="memory-row">
     <label for="sel-memory">Memory reflection</label>
     <select id="sel-memory"></select>
   </div>
-  <div class="settings-note settings-desktop">Lets the session learn and store new long-term memories.</div>
-  <div class="settings-row settings-desktop">
+  <div class="settings-note settings-desktop hidden" id="memory-note">Lets the session learn and store new long-term memories.</div>
+  <div class="settings-row settings-desktop hidden" id="content-row">
     <label for="sel-content">Content collection</label>
     <select id="sel-content"></select>
   </div>
-  <div class="settings-note settings-desktop">Whether your content may be used for service improvement.</div>
+  <div class="settings-note settings-desktop hidden" id="content-note">Whether your content may be used for service improvement.</div>
   <div class="settings-row settings-ext">
     <label for="chk-diag">Send diagnostics</label>
     <input type="checkbox" id="chk-diag" />
   </div>
-  <div class="settings-note settings-ext">Sends the errors VS Code shows, for open files and files the agent edited, with your prompt when there are some.</div>
+  <div class="settings-note settings-ext">Sends the errors VS Code shows with your prompt when there are some. Diagnostics, Rename symbols and Code intelligence are on by default in a folder with a C# solution or project; a change here applies to this folder.</div>
   <div class="settings-row settings-ext">
     <label for="sel-diag-scope">Diagnostics of</label>
     <select id="sel-diag-scope">
@@ -138,6 +138,12 @@ ${opts.headExtra ?? ""}${manifest}${styles}
     <input type="checkbox" id="chk-rename" />
   </div>
   <div class="settings-note settings-ext">Lets the agent rename a symbol through the language server. In Supervised mode you are asked first. New chats get it at once; open ones after a window reload.</div>
+  <div class="settings-row settings-ext">
+    <label for="chk-code">Code intelligence</label>
+    <input type="checkbox" id="chk-code" />
+  </div>
+  <div class="settings-note settings-ext">Lets the agent look up definitions, references and symbols through language servers that Kiro starts. For C#, run "Kiro Chat: Set Up C# Language Server" first. New chats get it at once; open ones after a window reload.</div>
+  <div class="settings-note settings-ext hidden" id="code-intel-folder">No C# project in this folder. Lookups use Kiro's built-in language servers that are installed.</div>
   <div class="settings-row settings-ext">
     <button id="btn-ext-settings" type="button">More settings…</button>
   </div>

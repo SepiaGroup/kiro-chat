@@ -81,7 +81,7 @@ const fakeVscode = {
     showInputBox: () => Promise.resolve(inputBoxAnswer),
     tabGroups,
   },
-  workspace: { workspaceFolders: undefined, getConfiguration: () => ({ get: (_k: string, d: unknown) => d }) },
+  workspace: { workspaceFolders: undefined, isTrusted: true, getConfiguration: () => ({ get: (_k: string, d: unknown) => d }) },
 };
 
 // Route `require("vscode")` to the fake.
