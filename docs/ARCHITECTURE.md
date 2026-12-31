@@ -222,9 +222,11 @@ keeps running here. Plan and decisions: `docs/REMOTE-CONTROL.md`.
   The desktop webview uses the same code. A scroll event can come after more
   content was added (our own scroll, then a message, then the event), so only
   a move up leaves "at the end" (`atEndAfterScroll`); a user scroll before the
-  frame cancels the pending scroll; a `ResizeObserver` keeps a box at its end
-  when it changes size (keyboard, rotation). `layoutReads.test.ts` fails if a
-  layout read is added anywhere else in `src/webview/`.
+  frame cancels the pending scroll; a `ResizeObserver` keeps the chat at its end
+  when it changes size (keyboard, rotation); output boxes are not observed, and
+  starting to track one reads nothing (it read `scrollTop` once per tool card:
+  664 forced layouts in one phone replay). `layoutReads.test.ts` fails if a
+  layout read (`scrollTop` included) is added anywhere else in `src/webview/`.
 - The page also keeps itself small (`webview/pageTrim.ts`): the shim adds up
   the JSON size of each message it delivers, one total per prompt
   (`PageBudget`; what came before the first prompt is a group of its own,

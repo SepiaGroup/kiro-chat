@@ -72,7 +72,8 @@ export function trackScroll(el: HTMLElement): void {
   }
   pinned.set(el, true);
   // Our own scrolls (the frame below) measure at the end, so they keep it pinned.
-  let lastTop = el.scrollTop;
+  // Not read from el.scrollTop here: that forces a layout for every tool card (664 on one phone replay).
+  let lastTop = 0;
   el.addEventListener(
     "scroll",
     () => {
@@ -85,7 +86,6 @@ export function trackScroll(el: HTMLElement): void {
     },
     { passive: true }
   );
-  resized?.observe(el);
 }
 
 /** Scroll a box to its end on the next frame (many calls in a frame cost one layout). */
@@ -118,6 +118,8 @@ export function isAtBottom(el: HTMLElement = messagesEl): boolean {
 }
 
 trackScroll(messagesEl);
+// Only the chat itself: an output box doesn't change size with the screen, and an observer per tool card adds up.
+resized?.observe(messagesEl);
 
 /** A system line in the chat (notices and errors). */
 export function addSystem(text: string, cls = ""): void {
