@@ -39,33 +39,48 @@ machine.
 2. `npm run package` → `kiro-cli-chat-<version>.vsix`.
 3. Install it (`code --install-extension kiro-cli-chat-<version>.vsix --force`)
    and run the manual checks.
-4. Commit, tag `v<version>`, push.
-5. Publish the same `.vsix` to both registries, so they ship identical files:
-   - VS Code Marketplace (VS Code): `npx vsce publish --packagePath
-     kiro-cli-chat-<version>.vsix`. Needs a Marketplace token for the `SepiaGroup`
-     publisher (`npx vsce login SepiaGroup`). Or upload the `.vsix` in the
-     Marketplace portal.
-   - Open VSX (Kiro IDE, VSCodium, Cursor and other VS Code builds):
-     `npx ovsx publish kiro-cli-chat-<version>.vsix -p <token>`. Needs an Open VSX
-     token from an account that owns the `SepiaGroup` namespace.
+4. Merge, then tag the merge commit `v<version>` and push the tag.
+5. Create a GitHub release for the tag (`gh release create v<version>
+   --verify-tag --notes-file <notes>`, or on github.com). That starts the
+   **Publish** workflow (`.github/workflows/publish.yml`). It builds one
+   `.vsix` at the tag, runs the checks, publishes that file to Open VSX
+   (Kiro IDE, VSCodium, Cursor and other VS Code builds), then attaches it
+   to the release. Open VSX shows the README and CHANGELOG from the `.vsix`.
 
-   Publish from the tagged commit, after `git status` shows nothing changed:
-   both registries show the README and CHANGELOG from the `.vsix`.
+   To retry, or to publish a tag whose commit has no `publish.yml`, run it
+   by hand from `main`: `gh workflow run publish.yml --ref main -f
+   tag=v<version>`. Open VSX skips a version it already has.
+6. Publish to the VS Code Marketplace by hand, with the `.vsix` attached to
+   the GitHub release (so both registries get the same file): upload it at
+   <https://marketplace.visualstudio.com/manage> (`SepiaGroup` → ⋯ →
+   Update), or run `npx vsce publish --packagePath
+   kiro-cli-chat-<version>.vsix` after `npx vsce login SepiaGroup`.
 
 ### One-time setup
 
-- **VS Code Marketplace:** create the `SepiaGroup` publisher at
-  <https://marketplace.visualstudio.com/manage>, then a Personal Access Token in
-  Azure DevOps (organization "All accessible organizations", scope Marketplace →
-  Manage).
-- **Open VSX:** log in at <https://open-vsx.org> with GitHub, sign the Eclipse
-  Foundation publisher agreement (profile page; it needs an Eclipse account
-  linked to the same GitHub account), create an access token in Settings →
-  Access Tokens, then create the namespace once:
-  `npx ovsx create-namespace SepiaGroup -p <token>`.
+- **GitHub environment:** the repository has an environment named `publish`
+  (Settings → Environments). The Open VSX job runs in it. It allows only
+  `main` and `v*` tags to deploy.
+- **Open VSX (trusted publishing, no token):** log in at
+  <https://open-vsx.org> with GitHub, sign the Eclipse Foundation publisher
+  agreement, and own the `SepiaGroup` namespace. In Settings → Trusted
+  Publishers, add GitHub Actions for `SepiaGroup` / `kiro-chat`, workflow
+  `publish.yml`, environment `publish`. Renaming the workflow file or the
+  environment breaks it until you register again.
+- **VS Code Marketplace:** the `SepiaGroup` publisher at
+  <https://marketplace.visualstudio.com/manage>. For `vsce publish`, a
+  Personal Access Token from Azure DevOps (organization "All accessible
+  organizations", scope Marketplace → Manage). Uploading in the portal needs
+  no token.
 
-Keep both tokens out of the repo and out of shell history (for example
-`read -s OVSX_PAT` and `-p "$OVSX_PAT"`).
+### Publishing to Open VSX by hand
+
+Only if the workflow can't be used. Publish the `.vsix` built at the tagged
+commit with `git status` clean:
+`read -s OVSX_PAT && npx ovsx publish kiro-cli-chat-<version>.vsix -p
+"$OVSX_PAT"`, with an Open VSX access token from an owner of the namespace.
+
+Keep tokens out of the repo and out of shell history.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the code is laid out
 and [AGENTS.md](AGENTS.md) for the design rules and conventions (written for

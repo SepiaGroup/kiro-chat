@@ -1,0 +1,118 @@
+# Publishes a release to Open VSX from one .vsix built at the release tag, and
+# attaches that same file to the GitHub release, where the maintainer takes it
+# to upload to the VS Code Marketplace by hand. Open VSX uses trusted
+# publishing (OIDC, no token): its registration names this file, publish.yml,
+# and the "publish" environment, so don't rename either.
+name: Publish
+
+on:
+  release:
+    types: [published]
+  # For a tag whose commit has no publish.yml yet, or to retry. Run from main:
+  #   gh workflow run publish.yml --ref main -f tag=v1.2.3
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, for example v1.2.3
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      vsix: ${{ steps.vsix.outputs.name }}
+    steps:
+      # The tag comes from the event or the person running the workflow, so it
+      # is passed through env and checked before it is used anywhere.
+      - id: tag
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' is not like v1.2.3."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check the version matches the tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          VERSION="$(node -p 'require("./package.json").version')"
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error::package.json has version $VERSION, the tag is $TAG."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run compile
+      - run: npm run lint
+      - run: npm test
+      - run: npm run package
+      - id: vsix
+        run: |
+          NAME="$(node -p '`${require("./package.json").name}-${require("./package.json").version}.vsix`')"
+          test -f "$NAME"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: ${{ steps.vsix.outputs.name }}
+          if-no-files-found: error
+
+  open-vsx:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # --skip-duplicate: a version that is already there is not an error, so
+      # a rerun publishes only what is missing.
+      - run: npx --yes ovsx@1.5.0 publish "$VSIX" --trusted-publishing --skip-duplicate
+        env:
+          VSIX: ${{ needs.build.outputs.vsix }}
+
+  # Replaces the release's .vsix with the one Open VSX got, so the Marketplace
+  # upload uses the same file. Runs only after Open VSX published, and does
+  # nothing if the tag has no GitHub release.
+  attach:
+    needs: [build, open-vsx]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VSIX: ${{ needs.build.outputs.vsix }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$VSIX" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "No GitHub release for $TAG, nothing to attach."
+          fi
