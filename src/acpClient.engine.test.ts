@@ -693,7 +693,10 @@ const RENAME_ENGINE = `async (msg, send, ask) => {
   }
 }`;
 
-const renameLine = (logs: string[]): { ms: number; body: Record<string, unknown> } => {
+// The engine logs its answer on stderr and ends the turn on stdout: the two
+// pipes are read separately, so the turn can end before the line arrives.
+const renameLine = async (logs: string[]): Promise<{ ms: number; body: Record<string, unknown> }> => {
+  await eventually("the engine's RENAME line", () => logs.some((l) => l.startsWith("RENAME "))).catch(() => undefined);
   const m = /^RENAME (\d+) (.*)$/.exec(logs.find((l) => l.startsWith("RENAME ")) ?? "");
   assert.ok(m, `no RENAME line in ${JSON.stringify(logs)}`);
   return { ms: Number(m[1]), body: JSON.parse(m[2]) };
@@ -752,7 +755,7 @@ test("rename: with the setting on the client offers the tool; in Supervised mode
     assert.equal(c.respondToApproval("kiro-chat-rename-1", { optionId: "allow" }), "allow_once");
     await turn;
     assert.equal(state.applied, 1);
-    const body = renameLine(logs).body as { success: boolean; filesChanged: number; editsApplied: number; fileChanges: Array<{ file: string; local: string; original: string }> };
+    const body = (await renameLine(logs)).body as { success: boolean; filesChanged: number; editsApplied: number; fileChanges: Array<{ file: string; local: string; original: string }> };
     assert.equal(body.success, true);
     assert.equal(body.filesChanged, 2);
     assert.equal(body.editsApplied, 3);
@@ -778,7 +781,7 @@ test("rename: Deny with a reason tells the agent, changes nothing, and the card 
     c.respondToApproval("kiro-chat-rename-1", { optionId: "deny", reason: "wrong symbol" });
     await turn;
     assert.equal(state.applied, 0);
-    const body = renameLine(logs).body as { success: boolean; message: string };
+    const body = (await renameLine(logs)).body as { success: boolean; message: string };
     assert.equal(body.success, false);
     assert.match(body.message, /denied the rename \(reason: wrong symbol\)\. Nothing was changed/);
     assert.deepEqual(c.editedFiles(), []);
@@ -796,7 +799,7 @@ test("rename: in Autopilot there is no card and the rename goes ahead", async ()
     await c.prompt("rename it");
     assert.equal(renameCards(events).length, 0);
     assert.equal(state.applied, 1);
-    assert.equal((renameLine(logs).body as { success: boolean }).success, true);
+    assert.equal(((await renameLine(logs)).body as { success: boolean }).success, true);
   } finally {
     c.dispose();
   }
@@ -829,7 +832,7 @@ test("rename: Esc while the card waits denies it, cancels the turn, answers the 
     await turn;
     await eventually("the engine to get the cancel", () => logs.includes("CANCEL"));
     await eventually("the tool's answer", () => logs.some((l) => l.startsWith("RENAME ")));
-    assert.deepEqual(renameLine(logs).body, { error: "Cancelled." });
+    assert.deepEqual((await renameLine(logs)).body, { error: "Cancelled." });
     assert.equal(state.applied, 0);
     // answering the card now does nothing (it was dropped)
     assert.doesNotThrow(() => c.respondToApproval("kiro-chat-rename-1", { optionId: "allow" }));
@@ -849,7 +852,7 @@ test("rename: with the setting off the tool is not offered, and a call anyway is
     await c.prompt("rename it");
     await eventually("the answer", () => logs.some((l) => l.startsWith("RENAME ")));
     assert.deepEqual(initFlags(logs), { userInput: true });
-    assert.match(String((renameLine(logs).body as { error: string }).error), /turned off.*kiroChat\.semanticRename/);
+    assert.match(String(((await renameLine(logs)).body as { error: string }).error), /turned off.*kiroChat\.semanticRename/);
     assert.deepEqual(state.planned, []);
   } finally {
     c.dispose();
@@ -863,7 +866,7 @@ test("rename: a request the checks refuse never reaches the editor and says why"
   try {
     await c.start();
     await c.prompt("rename outside");
-    const body = renameLine(logs).body as { success: boolean; message: string };
+    const body = (await renameLine(logs)).body as { success: boolean; message: string };
     assert.equal(body.success, false);
     assert.match(body.message, /not inside the workspace folder/);
     assert.deepEqual(state.planned, []);
@@ -888,7 +891,7 @@ test("rename: when the language server cannot rename, or the plan is too big, th
       await c.prompt("rename it");
       assert.equal(renameCards(events).length, 0);
       assert.equal(state.applied, 0);
-      assert.match(String((renameLine(logs).body as { message: string }).message), expected);
+      assert.match(String(((await renameLine(logs)).body as { message: string }).message), expected);
     } finally {
       c.dispose();
     }
@@ -903,7 +906,7 @@ test("rename: a failure while applying is reported as a refusal with the reason,
   try {
     await c.start();
     await c.prompt("rename it");
-    const body = renameLine(logs).body as { success: boolean; message: string };
+    const body = (await renameLine(logs)).body as { success: boolean; message: string };
     assert.equal(body.success, false);
     assert.match(body.message, /changed while waiting/);
     assert.deepEqual(c.editedFiles(), [], "a rename that did not happen marks nothing as edited");
@@ -919,7 +922,7 @@ test("rename: a failure while applying is reported as a refusal with the reason,
   try {
     await c2.start();
     await c2.prompt("rename it");
-    const err = String((renameLine(logs2).body as { error: string }).error);
+    const err = String(((await renameLine(logs2)).body as { error: string }).error);
     assert.match(err, /could not rename through the editor/);
     assert.doesNotMatch(err, /vscode is gone/);
     assert.ok(logs2.some((l) => l.includes("semantic_rename failed: vscode is gone")));
