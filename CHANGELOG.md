@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-28)
+
+Highlights: the agent works with the C# language server (code lookups, renames and errors from VS Code), and long chats open much faster, in chat tabs and on a phone.
 
 **Behavior change on update:** `kiroChat.shareDiagnostics` and `kiroChat.semanticRename` used to be off unless you turned them on. They are now `auto`, which turns them on in a trusted folder with a C# solution or project. In such a folder, after the update the agent gets Get Diagnostics (your prompts carry VS Code's errors) and Semantic Rename (in Autopilot a rename is applied without a card, as any edit is). Set either to `off` in your settings to keep the old behavior. A ⚙ checkbox change is saved in the folder's `.vscode/settings.json`, which you may want to keep out of your commits.
 
