@@ -62,6 +62,7 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 ├─ editedFiles.ts    files the agent edited, from its tool events (pure)
 ├─ quietWait.ts      wait for change events to go quiet, with a floor, a ceiling and a "slow" callback (pure)
 ├─ extSettings.ts    the extension settings a chat may change (allow-list, validation) and the `/diagnostics` argument parser (pure)
+├─ renameTool.ts         the semantic_rename request: validation, finding the symbol, plan checks, the approval card, the answer (pure)
 ├─ diagnosticsTool.ts    the answer to the engine's get_diagnostics tool: path checks, per-file diagnostics, caps (pure)
 ├─ diagnosticsHint.ts    the once-per-chat note that tells the agent to check its changes and build (pure)
 ├─ diagnosticsAdvice.ts  what to tell a C# user whose background analysis covers only open files (pure)
@@ -463,6 +464,41 @@ Events (`session/update` and `_meta.kiro`, mapped in `eventMapper.ts`):
   It ends "…and only then run the project's build, if it has one" (about 60
   tokens, estimated; 4 of 4 runs checked first, and in a project with no build
   step the agent did not look for one).
+- Client tool `semantic_rename` (verified live, kiro-cli 2.24.1, a raw JSON-RPC
+  client and then `AcpClient` against the real engine, with a stand-in editor
+  that renamed by text replacement, not VS Code's provider): `initialize` with
+  `_meta.kiro.clientToolSemanticRename: true` makes the engine offer "Semantic
+  Rename" (tool call kind `move`, `locations` the symbol's file). The request is
+  `{path (relative to the chat's folder), line, character (0-based, exact in
+  every run), oldName, newName}` plus an internal `_meta` to ignore. The engine
+  classes it as `fs_write` but, unlike `str_replace`, asks nothing before
+  calling the client: in Autopilot it just runs; in Supervised it runs at once,
+  the result is recorded as pending, and then comes the "Review changes"
+  permission request (no consent meta, `allow_once`/`reject_once`). Accept keeps
+  the files. Reject makes the engine write each `fileChanges[].original` (a
+  `file://` URI it reads with its own file access) over `fileChanges[].local`
+  and end the turn as `cancelled` (verified: both files back to the old name).
+  So the client must apply the change itself and give each file a readable
+  copy of its old content. The model reads `success: true` even while the
+  change is pending; `success: false` is an error with the message as output.
+  Because of that missing first approval, Kiro Chat adds its own: in Supervised
+  mode (`!autoApprove`) `AcpClient.askLocalApproval` emits an `approvalRequest`
+  event with an id of its own (`kiro-chat-rename-N`) and the rename is applied
+  only after Allow. The chat tab, the terminal chat and a paired phone all
+  answer approvals with `respondToApproval(requestId, answer)`, so the card
+  works on every screen without a change to them; `respondToApproval` hands a
+  local approval's answer to the waiting code instead of the engine. Cancel,
+  the end of the turn and dispose deny a waiting card; the tool is then answered
+  with an error, or with a refusal that carries the user's reason. Verified:
+  Allow then accept, Allow then reject (files restored), Deny with a reason (no
+  edit; the agent relayed the reason and did not retry). The editor side
+  (`renameSourceFor` in `config.ts`) uses `vscode.executeDocumentRenameProvider`,
+  re-checks that the files did not change while the card waited, copies each
+  file with `copyFileSync` into `os.tmpdir()/kiro-chat-rename/r-*`, applies the
+  edit, saves the files and removes the copies when the client is disposed
+  (older ones when the extension starts). Not verified: that path inside a real
+  VS Code with Roslyn. `WorkspaceEdit.entries()` lists text edits only, so a
+  file rename inside a rename edit can't be detected and is not covered.
 - The engine's edit tool is "Replace in File" with kind `edit` and the absolute
   path in `locations`; that is what `EditedFiles` reads.
 - Other `_kiro/…` methods (static scan of the bundle, not verified live): the

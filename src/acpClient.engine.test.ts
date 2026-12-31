@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { AcpClient, type AcpClientOptions } from "./acpClient";
+import type { ChangedFile, RenamePlan, RenameRequest, RenameSource } from "./renameTool";
 import { removeTempDir } from "./testTemp";
 import type { ChatEvent } from "./types";
 
@@ -61,7 +62,7 @@ async function eventually(what: string, cond: () => boolean, ms = 3000): Promise
 function client(
   folder: string,
   timeoutsMs?: Record<string, number>,
-  extra: Pick<AcpClientOptions, "initialResponseTimeoutMs" | "editorContext" | "diagnostics" | "diagnosticsWaitMs"> = {},
+  extra: Pick<AcpClientOptions, "initialResponseTimeoutMs" | "editorContext" | "diagnostics" | "diagnosticsWaitMs" | "rename" | "trustAllTools"> = {},
   cliPath: string = process.execPath
 ): { c: AcpClient; events: ChatEvent[]; logs: string[] } {
   const c = new AcpClient({ cliPath, engine: "v3", cwd: folder, timeoutsMs, ...extra });
@@ -674,6 +675,272 @@ test("a get_diagnostics answer after a wait that ran out says the server was sti
     clearInterval(noise);
     c.dispose();
   }
+});
+
+// An engine that asks the client to rename a symbol, as its semantic_rename tool does, and logs what it gets back.
+const RENAME_ENGINE = `async (msg, send, ask) => {
+  (${BASIC})(msg, send, ask);
+  if (msg.method === "initialize") process.stderr.write("INIT " + JSON.stringify(msg.params.clientCapabilities._meta.kiro) + "\\n");
+  if (msg.method === "session/cancel") process.stderr.write("CANCEL\\n");
+  if (msg.method === "session/prompt") {
+    const params = JSON.stringify(msg.params.prompt).includes("outside")
+      ? { path: "../elsewhere/x.cs", line: 2, character: 25, oldName: "Greet", newName: "SayHello" }
+      : { path: "src/a.cs", line: 2, character: 25, oldName: "Greet", newName: "SayHello", _meta: { _isValid: true } };
+    const asked = Date.now();
+    const reply = await ask({ id: "r" + asked, method: "_kiro/tool/semantic_rename", params: { sessionId: "s1", ...params } });
+    process.stderr.write("RENAME " + (Date.now() - asked) + " " + JSON.stringify(reply.result ?? { error: reply.error.message }) + "\\n");
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+}`;
+
+// The engine logs its answer on stderr and ends the turn on stdout: the two
+// pipes are read separately, so the turn can end before the line arrives.
+const renameLine = async (logs: string[]): Promise<{ ms: number; body: Record<string, unknown> }> => {
+  await eventually("the engine's RENAME line", () => logs.some((l) => l.startsWith("RENAME "))).catch(() => undefined);
+  const m = /^RENAME (\d+) (.*)$/.exec(logs.find((l) => l.startsWith("RENAME ")) ?? "");
+  assert.ok(m, `no RENAME line in ${JSON.stringify(logs)}`);
+  return { ms: Number(m[1]), body: JSON.parse(m[2]) };
+};
+
+function renameSource(folder: string): {
+  source: RenameSource;
+  state: { enabled: boolean; planError?: string; applyError?: string; planned: RenameRequest[]; applied: number; released: number; files: Array<{ file: string; edits: number }> };
+} {
+  const state = {
+    enabled: true,
+    planError: undefined as string | undefined,
+    applyError: undefined as string | undefined,
+    planned: [] as RenameRequest[],
+    applied: 0,
+    released: 0,
+    files: [{ file: join(folder, "src", "a.cs"), edits: 1 }, { file: join(folder, "Program.cs"), edits: 2 }],
+  };
+  return {
+    state,
+    source: {
+      enabled: () => state.enabled,
+      plan: async (req): Promise<RenamePlan | { error: string }> => {
+        state.planned.push(req);
+        return state.planError ? { error: state.planError } : { files: state.files, token: "edit" };
+      },
+      apply: async (plan): Promise<{ files: ChangedFile[]; warning?: string } | { error: string }> => {
+        state.applied++;
+        return state.applyError ? { error: state.applyError } : { files: plan.files.map((f) => ({ ...f, copy: join(folder, ".copies", String(f.edits)) })) };
+      },
+      release: () => {
+        state.released++;
+      },
+    },
+  };
+}
+
+const initFlags = (logs: string[]): unknown => JSON.parse((logs.find((l) => l.startsWith("INIT ")) ?? "INIT null").slice(5));
+const renameCards = (events: ChatEvent[]): Array<Extract<ChatEvent, { kind: "approvalRequest" }>> =>
+  events.flatMap((e) => (e.kind === "approvalRequest" ? [e] : []));
+
+test("rename: with the setting on the client offers the tool; in Supervised mode a card comes first and nothing changes before Allow", async () => {
+  const cli = fakeEngine("rename-allow", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  const { c, events, logs } = client(cli, undefined, { rename: source });
+  try {
+    await c.start();
+    assert.deepEqual(initFlags(logs), { userInput: true, clientToolSemanticRename: true });
+    const turn = c.prompt("rename it");
+    await eventually("the card", () => renameCards(events).length === 1);
+    const card = renameCards(events)[0];
+    assert.equal(card.requestId, "kiro-chat-rename-1");
+    assert.equal(card.request.tool, "Semantic Rename");
+    assert.match(card.request.question, /^Rename Greet to SayHello\n2 files, 3 edits:/);
+    assert.equal(state.applied, 0, "nothing is changed while the card waits");
+    assert.equal(c.respondToApproval("kiro-chat-rename-1", { optionId: "allow" }), "allow_once");
+    await turn;
+    assert.equal(state.applied, 1);
+    const body = (await renameLine(logs)).body as { success: boolean; filesChanged: number; editsApplied: number; fileChanges: Array<{ file: string; local: string; original: string }> };
+    assert.equal(body.success, true);
+    assert.equal(body.filesChanged, 2);
+    assert.equal(body.editsApplied, 3);
+    assert.deepEqual(body.fileChanges.map((f) => f.file), [join("src", "a.cs"), "Program.cs"]);
+    assert.match(body.fileChanges[0].local, /^file:\/\//);
+    assert.match(body.fileChanges[0].original, /^file:\/\/.*\.copies/);
+    assert.deepEqual(state.planned[0] && { relPath: state.planned[0].relPath, line: state.planned[0].line, character: state.planned[0].character }, { relPath: join("src", "a.cs"), line: 2, character: 25 });
+    // the files it changed count as edited by the agent
+    assert.deepEqual(c.editedFiles().sort(), [join(cli, "Program.cs"), join(cli, "src", "a.cs")].sort());
+  } finally {
+    c.dispose();
+  }
+});
+
+test("rename: Deny with a reason tells the agent, changes nothing, and the card is gone", async () => {
+  const cli = fakeEngine("rename-deny", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  const { c, events, logs } = client(cli, undefined, { rename: source });
+  try {
+    await c.start();
+    const turn = c.prompt("rename it");
+    await eventually("the card", () => renameCards(events).length === 1);
+    c.respondToApproval("kiro-chat-rename-1", { optionId: "deny", reason: "wrong symbol" });
+    await turn;
+    assert.equal(state.applied, 0);
+    const body = (await renameLine(logs)).body as { success: boolean; message: string };
+    assert.equal(body.success, false);
+    assert.match(body.message, /denied the rename \(reason: wrong symbol\)\. Nothing was changed/);
+    assert.deepEqual(c.editedFiles(), []);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("rename: in Autopilot there is no card and the rename goes ahead", async () => {
+  const cli = fakeEngine("rename-auto", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  const { c, events, logs } = client(cli, undefined, { rename: source, trustAllTools: true });
+  try {
+    await c.start();
+    await c.prompt("rename it");
+    assert.equal(renameCards(events).length, 0);
+    assert.equal(state.applied, 1);
+    assert.equal(((await renameLine(logs)).body as { success: boolean }).success, true);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("rename: Autopilot turned on with setAutoApprove before the call skips the card", async () => {
+  const cli = fakeEngine("rename-toggle", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  const { c, events } = client(cli, undefined, { rename: source });
+  try {
+    await c.start();
+    c.setAutoApprove(true);
+    await c.prompt("rename it");
+    assert.equal(renameCards(events).length, 0);
+    assert.equal(state.applied, 1);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("rename: Esc while the card waits denies it, cancels the turn, answers the tool with an error and changes nothing", async () => {
+  const cli = fakeEngine("rename-cancel", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  const { c, events, logs } = client(cli, undefined, { rename: source });
+  try {
+    await c.start();
+    const turn = c.prompt("rename it");
+    await eventually("the card", () => renameCards(events).length === 1);
+    c.cancel();
+    await turn;
+    await eventually("the engine to get the cancel", () => logs.includes("CANCEL"));
+    await eventually("the tool's answer", () => logs.some((l) => l.startsWith("RENAME ")));
+    assert.deepEqual((await renameLine(logs)).body, { error: "Cancelled." });
+    assert.equal(state.applied, 0);
+    // answering the card now does nothing (it was dropped)
+    assert.doesNotThrow(() => c.respondToApproval("kiro-chat-rename-1", { optionId: "allow" }));
+    assert.equal(state.applied, 0);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("rename: with the setting off the tool is not offered, and a call anyway is refused with a reason", async () => {
+  const cli = fakeEngine("rename-off", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  state.enabled = false;
+  const { c, logs } = client(cli, undefined, { rename: source });
+  try {
+    await c.start();
+    await c.prompt("rename it");
+    await eventually("the answer", () => logs.some((l) => l.startsWith("RENAME ")));
+    assert.deepEqual(initFlags(logs), { userInput: true });
+    assert.match(String(((await renameLine(logs)).body as { error: string }).error), /turned off.*kiroChat\.semanticRename/);
+    assert.deepEqual(state.planned, []);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("rename: a request the checks refuse never reaches the editor and says why", async () => {
+  const cli = fakeEngine("rename-bad", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  const { c, logs } = client(cli, undefined, { rename: source });
+  try {
+    await c.start();
+    await c.prompt("rename outside");
+    const body = (await renameLine(logs)).body as { success: boolean; message: string };
+    assert.equal(body.success, false);
+    assert.match(body.message, /not inside the workspace folder/);
+    assert.deepEqual(state.planned, []);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("rename: when the language server cannot rename, or the plan is too big, the agent is told and there is no card", async () => {
+  type State = ReturnType<typeof renameSource>["state"];
+  const cases: Array<[string, (st: State, folder: string) => void, RegExp]> = [
+    ["rename-noplan", (st) => (st.planError = "No language server can rename this symbol."), /No language server can rename/],
+    ["rename-big", (st, folder) => (st.files = Array.from({ length: 51 }, (_, i) => ({ file: join(folder, `f${i}.cs`), edits: 1 }))), /more than the limit/],
+  ];
+  for (const [name, setup, expected] of cases) {
+    const cli = fakeEngine(name, RENAME_ENGINE);
+    const { source, state } = renameSource(cli);
+    setup(state, cli);
+    const { c, events, logs } = client(cli, undefined, { rename: source });
+    try {
+      await c.start();
+      await c.prompt("rename it");
+      assert.equal(renameCards(events).length, 0);
+      assert.equal(state.applied, 0);
+      assert.match(String(((await renameLine(logs)).body as { message: string }).message), expected);
+    } finally {
+      c.dispose();
+    }
+  }
+});
+
+test("rename: a failure while applying is reported as a refusal with the reason, and an exception becomes a plain error", async () => {
+  const cli = fakeEngine("rename-applyfail", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  state.applyError = "Greeter.cs changed while waiting. Ask for the rename again.";
+  const { c, logs } = client(cli, undefined, { rename: source, trustAllTools: true });
+  try {
+    await c.start();
+    await c.prompt("rename it");
+    const body = (await renameLine(logs)).body as { success: boolean; message: string };
+    assert.equal(body.success, false);
+    assert.match(body.message, /changed while waiting/);
+    assert.deepEqual(c.editedFiles(), [], "a rename that did not happen marks nothing as edited");
+  } finally {
+    c.dispose();
+  }
+  const cli2 = fakeEngine("rename-throws", RENAME_ENGINE);
+  const second = renameSource(cli2);
+  second.source.plan = async () => {
+    throw new Error("vscode is gone");
+  };
+  const { c: c2, logs: logs2 } = client(cli2, undefined, { rename: second.source, trustAllTools: true });
+  try {
+    await c2.start();
+    await c2.prompt("rename it");
+    const err = String(((await renameLine(logs2)).body as { error: string }).error);
+    assert.match(err, /could not rename through the editor/);
+    assert.doesNotMatch(err, /vscode is gone/);
+    assert.ok(logs2.some((l) => l.includes("semantic_rename failed: vscode is gone")));
+  } finally {
+    c2.dispose();
+  }
+});
+
+test("rename: closing the client releases the copies, and a card still waiting is dropped", async () => {
+  const cli = fakeEngine("rename-release", RENAME_ENGINE);
+  const { source, state } = renameSource(cli);
+  const { c, events } = client(cli, undefined, { rename: source });
+  await c.start();
+  void c.prompt("rename it").catch(() => undefined);
+  await eventually("the card", () => renameCards(events).length === 1);
+  c.dispose();
+  assert.equal(state.released, 1);
+  assert.equal(state.applied, 0);
 });
 
 test("cancelling while get_diagnostics waits still cancels the turn and answers the tool", async () => {

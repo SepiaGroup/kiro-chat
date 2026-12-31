@@ -10,6 +10,8 @@ test("only the allowed boolean settings pass", () => {
   assert.equal(validateExtSetting("diagnosticsScope", "everything"), undefined);
   assert.equal(validateExtSetting("diagnosticsScope", true), undefined);
   assert.equal(validateExtSetting("shareDiagnostics", "open"), undefined);
+  assert.deepEqual(validateExtSetting("semanticRename", true), { key: "semanticRename", value: true });
+  assert.equal(validateExtSetting("semanticRename", "yes"), undefined);
   assert.equal(validateExtSetting("autopilot", true), undefined);
   assert.equal(validateExtSetting("kiroCliPath", true), undefined);
   assert.equal(validateExtSetting("shareDiagnostics", "true"), undefined);

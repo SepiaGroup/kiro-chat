@@ -34,6 +34,7 @@ const extChecks: Array<[string, HTMLInputElement]> = [
   ["shareDiagnostics", byId("chk-diag") as HTMLInputElement],
   ["diagnosticsIncludeWarnings", byId("chk-diag-warn") as HTMLInputElement],
   ["diagnosticsIncludeSource", byId("chk-diag-src") as HTMLInputElement],
+  ["semanticRename", byId("chk-rename") as HTMLInputElement],
 ];
 
 /** The extension's settings as they are now (also after a change in VS Code's Settings page). */

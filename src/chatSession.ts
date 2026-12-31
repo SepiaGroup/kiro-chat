@@ -4,7 +4,7 @@
 import * as vscode from "vscode";
 import { AcpClient } from "./acpClient";
 import { OneShotRunner } from "./oneShotRunner";
-import { diagnosticsSourceFor, editorContextFor, extSettings, readConfig, writeExtSetting } from "./config";
+import { diagnosticsSourceFor, editorContextFor, extSettings, readConfig, renameSourceFor, writeExtSetting } from "./config";
 import { validateExtSetting } from "./extSettings";
 import {
   checkAuth,
@@ -818,6 +818,7 @@ export class ChatSession implements RemoteChat {
           trustAllTools: cfg.autopilot,
           editorContext: editorContextFor(cwd),
           diagnostics: diagnosticsSourceFor(cwd),
+          rename: renameSourceFor(cwd),
         });
         this.wireClient(client);
         try {

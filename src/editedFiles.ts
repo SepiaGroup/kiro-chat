@@ -23,7 +23,6 @@ export class EditedFiles {
 
   /** Remember the files a tool call or its update changed (true when a file was recorded). Other events are ignored. */
   note(ev: ChatEvent): boolean {
-    let recorded = false;
     let paths: string[] = [];
     if (ev.kind === "toolCall") {
       const writes = WRITE_KINDS.has(ev.toolKind ?? "") || ev.diff !== undefined;
@@ -31,6 +30,12 @@ export class EditedFiles {
     } else if (ev.kind === "toolUpdate" && ev.diff) {
       paths = [ev.diff.path];
     }
+    return this.add(paths);
+  }
+
+  /** Record files changed some other way than a tool event (a rename done through the editor). True when one was recorded. */
+  add(paths: string[]): boolean {
+    let recorded = false;
     for (const p of paths) {
       if (!p) {
         continue;

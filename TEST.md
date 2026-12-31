@@ -206,6 +206,20 @@ Needs a folder with a C# project (C# Dev Kit or the C# extension) and a delibera
 - [ ] Turn diagnostics on while a chat tab is open: a message offers **Reload Window**. Without reloading, the chat's first prompt says to reload for the tool and the agent has no Get Diagnostics. After the reload the same chat (same conversation) has the tool.
 - [ ] Press Esc while the agent waits for Get Diagnostics right after an edit: the turn is cancelled, no hang.
 - [ ] A task that makes the agent call Get Diagnostics for more than one file at once (for example "rename a method used in three files"): every call answers after the wait, none with stale data. A file that is left out because an answer is limited to 50 problems says so, it is not shown as clean.
+### Renaming a symbol
+Needs a C# project with a method used in two files, and `kiroChat.semanticRename` on (or the ⚙ checkbox) before the chat starts.
+- [ ] Supervised: "rename Greeter.Greet to SayHello with your rename tool". A card "Rename Greet to SayHello, 2 files, 2 edits" lists the files, and the files are NOT changed yet. Allow: the references are renamed and saved in both files, then the engine's "Review changes" card comes. Allow it: the names stay.
+- [ ] The same, Deny on the first card: nothing changes; the agent says so, with your reason if you gave one (Deny with reason), and doesn't retry.
+- [ ] The same, Allow on the first card and Deny on "Review changes": both files go back to the old name (VS Code reloads them, no "changed on disk" conflict).
+- [ ] Esc while the first card waits: the card goes, the turn is cancelled, nothing changed.
+- [ ] From a phone (paired, with `approve`): the first card shows and can be answered there. Left unanswered, nothing changes. In a terminal chat the card shows with Allow and Deny keys.
+- [ ] Autopilot on: no first card; the rename is done.
+- [ ] A file with unsaved changes (type in `Program.cs`, don't save) that the rename would touch: refused with the reason, nothing changed. Save it and ask again: it works.
+- [ ] A symbol that can't be renamed (a keyword, or while the project is still loading) gives the agent a reason, not a hang.
+- [ ] Rename a class that has its own file: check that VS Code did not also rename the file (this tool changes text only; a file rename in the edit would not be undone by Deny).
+- [ ] Setting off: the agent has no Semantic Rename tool in a new chat and a text-edit rename is used. Turning it on with a chat open shows the reload prompt.
+- [ ] After a rename, ask `anything wrong?`: the files it changed are checked first (diagnostics shows them as edited by you).
+- [ ] The copies in `kiro-chat-rename` under the system temp folder are gone after the chat is closed.
 - [ ] A symlink inside the folder that points to a file outside it: Get Diagnostics may list its problems, but never shows a line of code from the target.
 
 ### Commands (Command Palette)

@@ -2,7 +2,7 @@
 
 import * as vscode from "vscode";
 import { ChatViewProvider } from "./chatViewProvider";
-import { adviseBackgroundAnalysis, readConfig, trackActiveEditor } from "./config";
+import { adviseBackgroundAnalysis, cleanStaleRenameCopies, readConfig, trackActiveEditor } from "./config";
 import { RemoteController } from "./remote/remoteController";
 import { shortcutLabel } from "./shortcut";
 import { TerminalChat } from "./terminal/terminalChat";
@@ -14,6 +14,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Kiro Chat", { log: true });
   context.subscriptions.push(output);
   trackActiveEditor(context);
+  cleanStaleRenameCopies();
   const provider = new ChatViewProvider(context, output);
   let reloadAdvised = false;
 
@@ -23,18 +24,22 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("kiroChat.shareDiagnostics")) {
         adviseBackgroundAnalysis(context);
-        // The engine is told at start whether it may use the get_diagnostics tool, so a chat that is
-        // already open gets it after a reload (tabs and the side bar chat reopen their session).
-        // Said once per window: toggling the setting again changes nothing about the open chats.
-        if (readConfig().shareDiagnostics && provider.chats().length > 0 && !reloadAdvised) {
-          reloadAdvised = true;
-          void vscode.window
-            .showInformationMessage(
-              "Diagnostics are on. New chats can use the get_diagnostics tool now. Chat tabs and the side bar chat that are already open get it after a window reload, which reopens their session. Terminal chats are not reopened by a reload: start a new one.",
-              "Reload Window"
-            )
-            .then((pick) => (pick ? vscode.commands.executeCommand("workbench.action.reloadWindow") : undefined));
-        }
+      }
+      // The engine is told at the start of a chat which tools it may use (Get Diagnostics, Semantic Rename), so a
+      // chat that is already open gets one after a reload (tabs and the side bar chat reopen their session).
+      // Said once per window: toggling a setting again changes nothing about the open chats.
+      const config = readConfig();
+      const toolTurnedOn =
+        (e.affectsConfiguration("kiroChat.shareDiagnostics") && config.shareDiagnostics) ||
+        (e.affectsConfiguration("kiroChat.semanticRename") && config.semanticRename);
+      if (toolTurnedOn && provider.chats().length > 0 && !reloadAdvised) {
+        reloadAdvised = true;
+        void vscode.window
+          .showInformationMessage(
+            "A tool for the agent is on (Get Diagnostics or Semantic Rename). New chats have it now. Chat tabs and the side bar chat that are already open get it after a window reload, which reopens their session. Terminal chats are not reopened by a reload: start a new one.",
+            "Reload Window"
+          )
+          .then((pick) => (pick ? vscode.commands.executeCommand("workbench.action.reloadWindow") : undefined));
       }
       if (e.affectsConfiguration("kiroChat")) {
         provider.pushExtSettings();

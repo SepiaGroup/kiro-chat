@@ -5,6 +5,7 @@
 import { DiagnosticsSource, isGeneratedPath, NO_DIAGNOSTICS_TEXT, NOT_FINAL_TEXT, STILL_ANALYZING } from "./diagnosticsContext";
 import { agentHintNotice, agentHintText, HINT_URI } from "./diagnosticsHint";
 import { requestedPaths } from "./diagnosticsTool";
+import { checkRenamePlan, parseRenameRequest, renameApproval, renameQuestion, renameRefusal, renameResult, RenameSource } from "./renameTool";
 import { EditedFiles } from "./editedFiles";
 import { EditorSnapshot, editorContextNotice, editorContextText, inside } from "./editorContext";
 import { waitForQuiet, WaitResult } from "./quietWait";
@@ -40,6 +41,11 @@ export interface AcpClientOptions {
    * as a context item when there are some. Leave out to send nothing.
    */
   diagnostics?: DiagnosticsSource;
+  /**
+   * Renaming a symbol through the editor's language server, for the engine's
+   * `semantic_rename` tool. Leave out to not offer the tool.
+   */
+  rename?: RenameSource;
   /** Override the wait for a language server after the agent edits files (tests). */
   diagnosticsWaitMs?: { minMs: number; quietMs: number; maxMs: number; slowAfterMs: number };
 }
@@ -106,6 +112,9 @@ export class AcpClient extends EventEmitter {
   private toolOffered = false;
   /** The note telling the agent to check its changes and build was sent in this chat. */
   private hintSent = false;
+  /** Approvals this client made itself (a rename, before it is applied), by id: answered through `respondToApproval` like the engine's. */
+  private readonly localApprovals = new Map<RpcId, (a: { allowed: boolean; reason?: string; cancelled?: boolean }) => void>();
+  private renameSeq = 0;
   /** `session/load` is replaying old history: those tool calls are not new edits. */
   private replaying = false;
   /** The wait for the language server after the latest edit is done. */
@@ -214,7 +223,14 @@ export class AcpClient extends EventEmitter {
         // without this it asks in prose or skips them. With diagnostics on,
         // also that we answer its get_diagnostics tool (`_kiro/tool/get_diagnostics`);
         // the engine only offers the tool to the model when this is set.
-        _meta: { kiro: { userInput: true, ...(this.toolOffered ? { clientToolGetDiagnostics: true } : {}) } },
+        _meta: {
+          kiro: {
+            userInput: true,
+            ...(this.toolOffered ? { clientToolGetDiagnostics: true } : {}),
+            // Same for the rename tool: the engine offers it only when told here, once, at the start.
+            ...(this.opts.rename?.enabled() ? { clientToolSemanticRename: true } : {}),
+          },
+        },
       },
     });
     this.initialized = true;
@@ -314,6 +330,7 @@ export class AcpClient extends EventEmitter {
       watchdog?.stop();
       this.running = false;
       // Nobody can answer approvals the turn left open (cancelled, or finished early).
+      this.dropLocalApprovals();
       this.pendingPermissions.clear();
       // The turn is over, so nobody is waiting for these any more.
       this.dropQuestions(false);
@@ -406,6 +423,81 @@ export class AcpClient extends EventEmitter {
     } catch (err) {
       this.emit("log", `get_diagnostics failed: ${err instanceof Error ? err.message : String(err)}`);
       this.sendError(id, "Kiro Chat could not read the editor's diagnostics. Run the build to find errors.");
+    }
+  }
+
+  /**
+   * The engine's semantic_rename tool: rename a symbol through the editor's language server.
+   * In Supervised mode the engine asks nothing before calling this tool (it reviews afterwards),
+   * so a card is shown first, like for any change: Allow or Deny, from any screen. Nothing is
+   * changed before Allow. Afterwards the engine's own "Review changes" card follows, and if that
+   * is rejected the engine puts the files back from the copies we hand it.
+   */
+  private async answerSemanticRename(id: RpcId, params: unknown): Promise<void> {
+    const source = this.opts.rename;
+    if (!source?.enabled()) {
+      this.sendError(id, "Renaming through the editor is turned off in Kiro Chat (setting kiroChat.semanticRename). Edit the files directly.");
+      return;
+    }
+    try {
+      const parsed = parseRenameRequest(params, this.opts.cwd);
+      if (!parsed.ok) {
+        this.sendResponse(id, renameRefusal(parsed.message));
+        return;
+      }
+      const req = parsed.request;
+      const plan = await source.plan(req);
+      if ("error" in plan) {
+        this.sendResponse(id, renameRefusal(plan.error));
+        return;
+      }
+      const problem = checkRenamePlan(plan.files, this.opts.cwd);
+      if (problem) {
+        this.sendResponse(id, renameRefusal(problem));
+        return;
+      }
+      if (!this.autoApprove) {
+        const answer = await this.askLocalApproval(renameApproval(`kiro-chat-rename-${++this.renameSeq}`, renameQuestion(req, plan.files, this.opts.cwd)));
+        if (answer.cancelled) {
+          this.sendError(id, "Cancelled.");
+          return;
+        }
+        if (!answer.allowed) {
+          this.sendResponse(id, renameRefusal(`The user denied the rename${answer.reason ? ` (reason: ${answer.reason})` : ""}. Nothing was changed. Don't try again; ask what they want instead.`));
+          return;
+        }
+      }
+      const done = await source.apply(plan, req);
+      if ("error" in done) {
+        this.sendResponse(id, renameRefusal(done.error));
+        return;
+      }
+      // The files the rename changed count as edited by the agent: their diagnostics come first, after a short wait.
+      if (this.edited.add(done.files.map((f) => f.file))) {
+        this.settled = false;
+      }
+      this.sendResponse(id, renameResult(req, done.files, this.opts.cwd, done.warning));
+    } catch (err) {
+      this.emit("log", `semantic_rename failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.sendError(id, "Kiro Chat could not rename through the editor. Edit the files directly.");
+    }
+  }
+
+  /** Show an approval card the engine did not ask for, and wait for the answer (any screen, like the engine's own). */
+  private askLocalApproval(request: ApprovalRequest): Promise<{ allowed: boolean; reason?: string; cancelled?: boolean }> {
+    return new Promise((resolve) => {
+      this.localApprovals.set(request.toolCallId, resolve);
+      this.pendingPermissions.set(request.toolCallId, request);
+      this.emit("event", { kind: "approvalRequest", request, requestId: request.toolCallId } as ChatEvent);
+    });
+  }
+
+  /** The turn ended, was cancelled or the client is closing: nobody can answer these cards any more. */
+  private dropLocalApprovals(): void {
+    for (const [id, resolve] of [...this.localApprovals]) {
+      this.localApprovals.delete(id);
+      this.pendingPermissions.delete(id);
+      resolve({ allowed: false, cancelled: true });
     }
   }
 
@@ -618,6 +710,14 @@ export class AcpClient extends EventEmitter {
     const a: ApprovalAnswer = typeof answer === "string" ? { optionId: answer } : answer;
     const req = this.pendingPermissions.get(requestId);
     const kind = req?.options.find((o) => o.optionId === a.optionId)?.kind ?? "";
+    const local = this.localApprovals.get(requestId);
+    if (local) {
+      // A card we made ourselves: the answer goes to the code that waits for it, not to the engine.
+      this.localApprovals.delete(requestId);
+      this.pendingPermissions.delete(requestId);
+      local({ allowed: kind.startsWith("allow"), reason: cleanReason(a.reason) });
+      return kind;
+    }
     const result: Record<string, unknown> = { outcome: { outcome: "selected", optionId: a.optionId } };
     // Throws for an invalid folder, leaving the request pending.
     const meta = req ? consentMeta(req, kind, a) : undefined;
@@ -693,6 +793,7 @@ export class AcpClient extends EventEmitter {
     }
     // An answer to get_diagnostics is waiting for it: stop that too, and cancel the turn below.
     this.settling?.abort.abort();
+    this.dropLocalApprovals();
     this.dropQuestions(true);
     if (this.sessionId) {
       this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
@@ -738,6 +839,8 @@ export class AcpClient extends EventEmitter {
   }
 
   dispose(): void {
+    this.dropLocalApprovals();
+    this.opts.rename?.release();
     this.pendingPermissions.clear();
     this.pendingQuestions.clear();
     this.rejectAllPending(new Error("disposed"));
@@ -829,6 +932,10 @@ export class AcpClient extends EventEmitter {
     }
     if (method === "_kiro/tool/get_diagnostics") {
       void this.answerGetDiagnostics(id, params);
+      return;
+    }
+    if (method === "_kiro/tool/semantic_rename") {
+      void this.answerSemanticRename(id, params);
       return;
     }
     if (method === "_kiro/userInput") {
