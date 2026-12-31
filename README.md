@@ -2,21 +2,26 @@
 
 Chat with the Kiro agent inside VS Code, and carry on from your phone.
 
+- **Remote Access from your phone.** Turn on remote access, scan a QR code,
+  and watch, prompt, stop and approve your chats from a phone or any browser
+  on your tailnet. It goes over [Tailscale](https://tailscale.com), is off by
+  default, and nothing is hosted anywhere else. Long chats stay quick on the
+  phone.
+- **The agent uses your language server (C#).** It finds definitions and
+  references through Roslyn instead of searching the text, renames a symbol
+  and every reference in one step, and reads the errors VS Code shows after
+  each edit, without running a build first. One command,
+  **Kiro Chat: Set Up C# Language Server**, sets it up.
 - **Several chats at once.** Editor tabs, a side bar view and terminal chats,
   each with its own conversation. They reopen after a reload, and Resume brings
-  back earlier sessions.
-- **You stay in control.** In Supervised mode every file change and command
-  waits for your answer: allow, deny (with a reason) or create an allow or deny
-  rule. Autopilot is one switch away.
+  back earlier sessions. Long chats open in a fraction of a second.
+- **You stay in control.** In Supervised mode every file change, command and
+  rename waits for your answer: allow, deny (with a reason) or create an allow
+  or deny rule. Autopilot is one switch away.
 - **Slash commands.** `/usage`, `/context`, `/model`, `/compact`, `/agent`,
-  `/mcp` and the rest of kiro-cli's commands work in chat tabs and terminal
-  chats. Type `/` for a picker.
-- **Remote control.** Turn on remote access, scan a QR code, and watch, prompt,
-  stop and approve your chats from a phone or any browser on your tailnet. It
-  goes over [Tailscale](https://tailscale.com), is off by default, and nothing
-  is hosted anywhere else.
-- **Runs on Macs without AVX.** kiro-cli's own terminal UI crashes there; this
-  extension doesn't use it. Windows 11 is supported on a best-effort basis.
+  `/mcp`, `/code`, `/diagnostics` and the rest of kiro-cli's commands work in
+  chat tabs and terminal chats. Type `/` for a picker.
+- **macOS and Windows 11.** Windows is supported on a best-effort basis.
 
 It needs the Kiro CLI (`kiro-cli`) installed and logged in. See Requirements.
 
@@ -51,9 +56,7 @@ It needs the Kiro CLI (`kiro-cli`) installed and logged in. See Requirements.
 
 Kiro Chat starts the agent engine with `kiro-cli acp` and talks to it over the
 Agent Client Protocol (ACP, JSON-RPC over stdio), then draws its own chat UI in
-VS Code. kiro-cli's own terminal UI is never launched, so it also runs on Macs
-without AVX/AVX2 (for example older Intel Macs running macOS through OpenCore
-Legacy Patcher), where that UI crashes.
+VS Code. kiro-cli's own terminal UI is never launched.
 
 The extension is built for the **v3 engine** (the Kiro Agent Server). Model and
 mode switching, approvals, context breakdown, compaction, checkpoints and most
@@ -61,8 +64,8 @@ slash commands use v3-only ACP methods.
 
 ## Requirements
 
-- macOS, or Windows 11 (PowerShell). Built and tested on an Intel Mac without
-  AVX. **Windows support is new and untested on a real Windows machine**: the
+- macOS, or Windows 11 (PowerShell). Built and tested on an Intel Mac.
+  **Windows support is new and untested on a real Windows machine**: the
   automated tests run on Windows in CI, but nobody has used the chat there yet.
   If something fails on Windows, please open an issue with the Output → Kiro
   Chat log. Linux isn't supported.

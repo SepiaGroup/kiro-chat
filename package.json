@@ -1,8 +1,8 @@
 {
   "name": "kiro-cli-chat",
   "displayName": "Kiro CLI Chat",
-  "description": "Chat with the Kiro agent in editor tabs, the side bar or a terminal. Approvals, slash commands, session resume, and remote control from your phone over Tailscale. Runs on Macs without AVX.",
-  "version": "0.1.0",
+  "description": "Chat with the Kiro agent in editor tabs, the side bar or a terminal, and carry on from your phone with Remote Access over a private VPN that keeps your chats secure. In C# projects the agent uses the language server to find code, rename symbols and check errors. Approvals, slash commands and session resume.",
+  "version": "0.2.0",
   "publisher": "SepiaGroup",
   "license": "MIT",
   "repository": {
@@ -47,7 +47,13 @@
     "ai",
     "slash commands",
     "remote control",
-    "tailscale"
+    "remote access",
+    "tailscale",
+    "lsp",
+    "language server",
+    "csharp",
+    "roslyn",
+    "diagnostics"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
@@ -334,7 +340,11 @@
         },
         "kiroChat.remote.httpsPort": {
           "type": "integer",
-          "enum": [443, 8443, 10000],
+          "enum": [
+            443,
+            8443,
+            10000
+          ],
           "default": 8443,
           "scope": "machine",
           "markdownDescription": "The HTTPS port Tailscale uses for remote access (the address is `https://<this Mac>.ts.net:<port>`). Tailscale only allows these three. 8443 leaves 443 to anything you already serve."
