@@ -23,6 +23,7 @@ import {
 import { EventLog } from "./eventLog";
 import { checkRemoteMessage, Permission, RemoteMessage } from "./remotePolicy";
 import { remotePageHtml, SECURITY_HEADERS } from "./remotePage";
+import { remoteJson, remoteSnapshot } from "./remoteSnapshot";
 
 /** What the server needs from a chat (ChatSession implements it). */
 export interface RemoteChat {
@@ -120,7 +121,8 @@ interface Relay {
 
 interface Feed {
   chat: RemoteChat;
-  log: EventLog;
+  /** Messages as the JSON a phone gets (remoteJson), so a catch-up sends the same text. */
+  log: EventLog<string>;
   clients: Set<Client>;
   unsubscribe(): void;
 }
@@ -437,13 +439,18 @@ export class RemoteServer {
     if (!feed) {
       const created: Feed = {
         chat,
-        log: new EventLog(this.opts.logSize ?? 2000),
+        log: new EventLog<string>(this.opts.logSize ?? 2000),
         clients: new Set(),
         unsubscribe: () => undefined,
       };
-      created.unsubscribe = chat.subscribe((msg) => {
-        const seq = created.log.push(msg);
-        const data = JSON.stringify(msg);
+      created.unsubscribe = chat.subscribe((raw) => {
+        const data = remoteJson(raw);
+        if (data === undefined) {
+          // Skipped here so one bad message doesn't stop the stream for every device.
+          this.opts.log?.(`a message of ${chat.id} could not be sent to remote devices (not serializable)`);
+          return;
+        }
+        const seq = created.log.push(data);
         for (const c of created.clients) {
           this.sse(c, undefined, data, created.log.idOf(seq));
         }
@@ -471,13 +478,19 @@ export class RemoteServer {
     const missed = last === undefined ? undefined : feed.log.after(last);
     if (missed) {
       for (const e of missed) {
-        this.sse(client, undefined, JSON.stringify(e.msg), feed.log.idOf(e.seq));
+        this.sse(client, undefined, e.msg, feed.log.idOf(e.seq));
       }
     } else {
       // Tells a page that already shows this chat to clear it before the snapshot arrives.
       this.sse(client, "snapshot", "{}");
-      for (const msg of chat.snapshot()) {
-        this.sse(client, undefined, JSON.stringify(msg));
+      // Only the end of a long chat, to keep the phone's page quick.
+      let bad = 0;
+      const lines = remoteSnapshot(chat.snapshot(), undefined, () => bad++);
+      if (bad > 0) {
+        this.opts.log?.(`${bad} message(s) of ${chat.id} could not be sent to remote devices (not serializable)`);
+      }
+      for (const data of lines) {
+        this.sse(client, undefined, data);
       }
       // The snapshot is as of now: this id is where live messages continue.
       this.sse(client, "sync", "{}", feed.log.idOf(feed.log.lastSeq));
@@ -733,7 +746,8 @@ export class RemoteServer {
   }
 
   private serveAsset(res: http.ServerResponse, name: string): void {
-    const asset = /^[A-Za-z0-9._-]+$/.test(name) ? this.opts.assets(name) : undefined;
+    // `@` is for icon@2x.png. Only names on the fixed list (assets.ts) are served.
+    const asset = /^[A-Za-z0-9@._-]+$/.test(name) ? this.opts.assets(name) : undefined;
     if (!asset) {
       return this.fail(res, 404, "not found");
     }

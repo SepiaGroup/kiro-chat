@@ -81,6 +81,7 @@ extension.ts ── activates, registers commands, status bar, terminal profile
 │    ├─ remoteAuth.ts    pairing code, device records (hashes only), cookies, rate limit
 │    ├─ remotePolicy.ts  allow-list of what a remote device may send, and the shape it gets through in
 │    ├─ eventLog.ts      numbered, bounded log of a chat's messages (catch-up after a dropped connection)
+│    ├─ remoteSnapshot.ts what a phone gets: the end of a long chat, long tool output cut
 │    ├─ remoteServer.ts  loopback HTTP server: page, pairing, SSE streams, messages
 │    ├─ remotePage.ts    the HTML and security headers
 │    ├─ assets.ts        the fixed list of files served from media/
@@ -158,7 +159,8 @@ module.
    characters per chat (`chatTranscript.ts`; 32 to 64 MB, as V8 keeps some text at
    two bytes per character). Over that, pasted images in the
    oldest messages are dropped first (a notice says so), then the oldest
-   messages. Remote devices get the same transcript as their snapshot.
+   messages. Remote devices get only the end of it as their snapshot
+   (`remote/remoteSnapshot.ts`, see Streams below).
 7. Closing a tab disposes its session and kills its engine. The conversation
    stays on disk and appears under Resume.
 
@@ -211,14 +213,56 @@ keeps running here. Plan and decisions: `docs/REMOTE-CONTROL.md`.
   chat, reads the chat's messages from an `EventSource` into `message` events
   and posts the page's messages with `fetch`. Its decisions (pairing link,
   which chat to open, texts) are in `webview/remoteBoot.ts`.
+- The page never reads layout per message (`webview/ui.ts`). Each message
+  used to read `scrollHeight` (to scroll to the end, or to see if the user had
+  scrolled up), which makes the browser lay out the whole chat. Replaying a
+  long chat was quadratic: 2,800 messages took 8.5 s in WebKit on a Mac
+  (more on a phone). Now `isAtBottom` is kept from scroll events and
+  `scrollToEnd` scrolls once per animation frame; the same replay takes 73 ms.
+  The desktop webview uses the same code. A scroll event can come after more
+  content was added (our own scroll, then a message, then the event), so only
+  a move up leaves "at the end" (`atEndAfterScroll`); a user scroll before the
+  frame cancels the pending scroll; a `ResizeObserver` keeps a box at its end
+  when it changes size (keyboard, rotation). `layoutReads.test.ts` fails if a
+  layout read is added anywhere else in `src/webview/`.
+- The page also keeps itself small (`webview/pageTrim.ts`): the shim adds up
+  the JSON size of each message it delivers, one total per prompt
+  (`PageBudget`; what came before the first prompt is a group of its own,
+  even when it draws nothing, and the page removes the same group the budget
+  drops). A tool card's repeated updates count only what they add
+  (`UpdateSizes`). Over 2 M characters, it takes the oldest group off the page
+  (`trimTurns`, `removeOldestTurn`: everything up to the next `.msg.user`),
+  until it is under again, and puts the "Earlier messages are only shown on
+  the Mac." line (`.earlier-note`) at the top. The server's notice with that
+  text becomes the same line. The current prompt is never taken off, nor are
+  waiting cards (`.approval`, `.cmd-confirm`) or the spinner. While the user
+  has scrolled up, it waits until 4 M, then keeps the text in view in place
+  (`overflow-anchor: none` in `remote.css`, so Chrome's scroll anchoring
+  doesn't correct it a second time). A new prompt scrolls the page to its end
+  anyway, as on the desktop. A `snapshot` or `cleared` resets the counts.
 - `ChatSession` implements `RemoteChat` (`snapshot()` from the transcript,
   `subscribe()` as a ready remote target, `send()` for a checked message).
   `UiTargets` keeps the desktop webview and the remote listener apart: the
   desktop gets messages at once, a remote listener is always ready.
 - Phone layout (`media/remote.css`): the `--vscode-*` colours are defined there (dark, and light by `prefers-color-scheme`) because a browser has no theme; the shim adds `remote-page` to `<body>`, which hides what a remote device cannot do (Resume, Restart, ＋, Autopilot, memory, content, remote switch, rule buttons on approvals). On touch screens Enter adds a line (the shim sets `enterToSend` false in `ready`). The page height follows `visualViewport` (iOS keyboard), with safe-area padding.
 - Streams: `GET /api/chats/:id/events`. A new stream gets a `snapshot` marker
-  event (the page clears itself), the transcript, then a `sync` event whose id
-  is where live messages continue. A reconnect sends `Last-Event-ID` and gets
+  event (the page clears itself), the end of the transcript, then a `sync`
+  event whose id is where live messages continue. `remoteSnapshot` keeps
+  `ready` and the latest state messages, and of the rest at most 2 M JSON
+  characters and 3,000 messages from the end, moved forward to the first
+  prompt in that part (so the first turn is whole) when that prompt is in the
+  older half of it (otherwise the page starts mid-reply rather than drop most
+  of the budget), plus approvals and questions still waiting. When it cuts, a
+  notice comes first. Every message to a phone, snapshot, live and catch-up,
+  is the JSON from `remoteJson`: `lightenForRemote` keeps the end of tool
+  output over 8,000 characters (a card shows the last 4,000), leaves out a
+  diff over 256 K characters, a prompt's images over 1 M base64 characters
+  and prompt text past 200,000 characters (each with a line saying so); a
+  message still over 1 M characters (a field no rule covers) becomes its tool
+  card's id, status and title, or a notice. Waiting approvals and questions
+  always go whole. A message that doesn't serialize is skipped with a log
+  line, so it can't stop the stream for every device. The `EventLog` keeps
+  that JSON, so a catch-up sends the same text. A reconnect sends `Last-Event-ID` and gets
   only what it missed from the bounded `EventLog`; ids carry a random epoch, so
   an id from before an extension restart means a new snapshot.
 - A remote device is paired by a one-use 10-minute code in the link's

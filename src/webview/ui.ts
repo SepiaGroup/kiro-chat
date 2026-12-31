@@ -1,6 +1,8 @@
 // Shared pieces of the webview UI: the VS Code API handle, the busy/starting
 // state, the main elements and small DOM helpers. Browser context.
 
+import { atEndAfterScroll } from "./pageTrim";
+
 interface VsCodeApi {
   postMessage(msg: unknown): void;
   getState(): unknown;
@@ -37,14 +39,85 @@ export function div(className: string): HTMLElement {
 export const messagesEl = byId("messages");
 export const inputEl = byId("input") as HTMLTextAreaElement;
 
-export function scrollToBottom(): void {
-  messagesEl.scrollTop = messagesEl.scrollHeight;
-}
+// Reading scrollHeight makes the browser lay out the whole chat. Doing that
+// for every message is quadratic: replaying 2,800 messages took 8.5 s in
+// WebKit. So "at the end" is worked out in scroll events only, and
+// scrolling to the end happens once per frame.
+//
+// The cost: "at the end" is what the last scroll left, not a fresh
+// measurement (atEndAfterScroll in pageTrim.ts: only a move up leaves the
+// end, because our own scroll's event can come after more content). Two
+// cases need help. A user scroll that comes after a
+// scrollToEnd call but before its frame cancels that scroll (the scroll event
+// says the box is no longer at its end). And when a box changes size without
+// scrolling (iOS keyboard, rotation, window resize), a ResizeObserver keeps a
+// box that was at its end there. Content that grows by itself (a card
+// expanding) does not move the view, as before, unless the code that grew it
+// asks.
 
-/** Scrolled to the end (or nearly): new content should keep it there. False when the user scrolled up to read. */
-export function isAtBottom(el: HTMLElement = messagesEl): boolean {
+function measureAtBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 }
+
+/** Whether each box (the chat, a command's output) was at its end when last scrolled. */
+const pinned = new WeakMap<HTMLElement, boolean>();
+const toEnd = new Set<HTMLElement>();
+let frame = false;
+const resized = typeof ResizeObserver === "function" ? new ResizeObserver((entries) => entries.forEach((e) => pinned.get(e.target as HTMLElement) && scrollToEnd(e.target as HTMLElement))) : undefined;
+
+/** Start tracking a box that should follow its end; it starts at the end. */
+export function trackScroll(el: HTMLElement): void {
+  if (pinned.has(el)) {
+    return;
+  }
+  pinned.set(el, true);
+  // Our own scrolls (the frame below) measure at the end, so they keep it pinned.
+  let lastTop = el.scrollTop;
+  el.addEventListener(
+    "scroll",
+    () => {
+      const atEnd = atEndAfterScroll(pinned.get(el) ?? true, measureAtBottom(el), el.scrollTop, lastTop);
+      lastTop = el.scrollTop;
+      pinned.set(el, atEnd);
+      if (!atEnd) {
+        toEnd.delete(el); // the user scrolled away before the frame: don't pull them back
+      }
+    },
+    { passive: true }
+  );
+  resized?.observe(el);
+}
+
+/** Scroll a box to its end on the next frame (many calls in a frame cost one layout). */
+export function scrollToEnd(el: HTMLElement): void {
+  trackScroll(el);
+  pinned.set(el, true);
+  toEnd.add(el);
+  if (!frame) {
+    frame = true;
+    requestAnimationFrame(() => {
+      frame = false;
+      for (const e of toEnd) {
+        if (e.isConnected) {
+          e.scrollTop = e.scrollHeight;
+        }
+      }
+      toEnd.clear();
+    });
+  }
+}
+
+export function scrollToBottom(): void {
+  scrollToEnd(messagesEl);
+}
+
+/** Scrolled to the end (or nearly): new content should keep it there. False when the user scrolled up to read. No layout. */
+export function isAtBottom(el: HTMLElement = messagesEl): boolean {
+  trackScroll(el);
+  return pinned.get(el) ?? true;
+}
+
+trackScroll(messagesEl);
 
 /** A system line in the chat (notices and errors). */
 export function addSystem(text: string, cls = ""): void {

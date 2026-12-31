@@ -4,6 +4,8 @@
 // page's messages to the extension. Loaded before webview.js, which asks for
 // `acquireVsCodeApi()` as soon as it runs.
 
+import { EARLIER_NOTE, isTurnStart } from "../remote/remoteSnapshot";
+import { atEndAfterScroll, PageBudget, trimTurns, UpdateSizes } from "./pageTrim";
 import { ChatInfo, chatLabel, fragmentSecret, GATE_TEXT, GateKind, parseChatList, pickChat } from "./remoteBoot";
 
 type Msg = { type: string; [k: string]: unknown };
@@ -39,6 +41,70 @@ function deliver(data: unknown): void {
     data = { ...(data as Msg), enterToSend: false };
   }
   window.dispatchEvent(new MessageEvent("message", { data }));
+}
+
+// --- keeping the page small ---
+
+// The page holds about as much as a new page gets and takes old prompts off as new ones come.
+const budget = new PageBudget();
+const toolSizes = new UpdateSizes();
+// Known from scroll events, so a message costs no layout. This bundle can't
+// share ui.ts's copy: that module asks for the VS Code API when it loads, and
+// webview.js loads its own copy after this script.
+let listAtBottom = true;
+const messagesList = document.getElementById("messages");
+let listTop = 0;
+messagesList?.addEventListener(
+  "scroll",
+  () => {
+    const l = messagesList;
+    listAtBottom = atEndAfterScroll(listAtBottom, l.scrollHeight - l.scrollTop - l.clientHeight < 40, l.scrollTop, listTop);
+    listTop = l.scrollTop;
+  },
+  { passive: true }
+);
+
+/** The one "earlier messages" line, first on the page; the server's notice and trimming both use it. */
+function showEarlierNote(): void {
+  if (!messagesList || messagesList.querySelector(".earlier-note")) {
+    return;
+  }
+  const note = document.createElement("div");
+  note.className = "msg system earlier-note";
+  note.textContent = EARLIER_NOTE;
+  messagesList.prepend(note);
+}
+
+function trimPage(): void {
+  const list = messagesList;
+  const atBottom = listAtBottom;
+  if (!list || !budget.shouldTrim(atBottom)) {
+    return;
+  }
+  const before = atBottom ? 0 : list.scrollHeight;
+  trimTurns(budget, list.children, atBottom);
+  showEarlierNote();
+  if (!atBottom) {
+    // remote.css turns off the browser's scroll anchoring, so this is the only correction.
+    list.scrollTop -= before - list.scrollHeight; // the text being read stays in place
+  }
+}
+
+/** A message from the chat's stream, into the page. */
+function receive(msg: unknown, size: number): void {
+  const m = msg as Msg | undefined;
+  if (m?.type === "cleared") {
+    budget.reset();
+    toolSizes.clear();
+    listAtBottom = true;
+  }
+  if (m?.type === "notice" && m.text === EARLIER_NOTE) {
+    showEarlierNote();
+    return;
+  }
+  deliver(msg);
+  budget.add(toolSizes.growth(msg, size), isTurnStart(msg));
+  trimPage();
 }
 
 function notice(text: string): void {
@@ -212,14 +278,16 @@ function openChat(id: string): void {
   const es = new EventSource(`/api/chats/${encodeURIComponent(id)}/events`);
   source = es;
   es.onmessage = (e) => {
+    let msg: unknown;
     try {
-      deliver(JSON.parse(e.data));
+      msg = JSON.parse(e.data);
     } catch {
-      // Ignore a malformed message rather than breaking the page.
+      return; // ignore a malformed message rather than breaking the page
     }
+    receive(msg, e.data.length);
   };
   // A fresh snapshot follows: the page clears what it shows first.
-  es.addEventListener("snapshot", () => deliver({ type: "cleared" }));
+  es.addEventListener("snapshot", () => receive({ type: "cleared" }, 0));
   es.addEventListener("gone", () => void showChoice("gone"));
   es.onopen = () => {
     connected = true;
