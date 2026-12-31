@@ -44,18 +44,22 @@ machine.
    --verify-tag --notes-file <notes>`, or on github.com). That starts the
    **Publish** workflow (`.github/workflows/publish.yml`). It builds one
    `.vsix` at the tag, runs the checks, publishes that file to Open VSX
-   (Kiro IDE, VSCodium, Cursor and other VS Code builds) and the VS Code
-   Marketplace, then attaches it to the release. Both registries show the
-   README and CHANGELOG from the `.vsix`.
+   (Kiro IDE, VSCodium, Cursor and other VS Code builds), then attaches it
+   to the release. Open VSX shows the README and CHANGELOG from the `.vsix`.
 
    To retry, or to publish a tag whose commit has no `publish.yml`, run it
    by hand from `main`: `gh workflow run publish.yml --ref main -f
-   tag=v<version>`. Both registries skip a version they already have.
+   tag=v<version>`. Open VSX skips a version it already has.
+6. Publish to the VS Code Marketplace by hand, with the `.vsix` attached to
+   the GitHub release (so both registries get the same file): upload it at
+   <https://marketplace.visualstudio.com/manage> (`SepiaGroup` → ⋯ →
+   Update), or run `npx vsce publish --packagePath
+   kiro-cli-chat-<version>.vsix` after `npx vsce login SepiaGroup`.
 
 ### One-time setup
 
 - **GitHub environment:** the repository has an environment named `publish`
-  (Settings → Environments). Both publishing jobs run in it. It allows only
+  (Settings → Environments). The Open VSX job runs in it. It allows only
   `main` and `v*` tags to deploy.
 - **Open VSX (trusted publishing, no token):** log in at
   <https://open-vsx.org> with GitHub, sign the Eclipse Foundation publisher
@@ -63,22 +67,18 @@ machine.
   Publishers, add GitHub Actions for `SepiaGroup` / `kiro-chat`, workflow
   `publish.yml`, environment `publish`. Renaming the workflow file or the
   environment breaks it until you register again.
-- **VS Code Marketplace (token):** the `SepiaGroup` publisher at
-  <https://marketplace.visualstudio.com/manage>, and a Personal Access Token
-  from Azure DevOps (organization "All accessible organizations", scope
-  Marketplace → Manage) stored as the `publish` environment's `VSCE_PAT`
-  secret: `gh secret set VSCE_PAT --env publish` (it asks for the value).
-  The token expires; set a new one the same way.
+- **VS Code Marketplace:** the `SepiaGroup` publisher at
+  <https://marketplace.visualstudio.com/manage>. For `vsce publish`, a
+  Personal Access Token from Azure DevOps (organization "All accessible
+  organizations", scope Marketplace → Manage). Uploading in the portal needs
+  no token.
 
-### Publishing by hand
+### Publishing to Open VSX by hand
 
-Only if the workflow can't be used. Publish the same `.vsix`, built at the
-tagged commit with `git status` clean, to both registries:
-
-- `npx vsce publish --packagePath kiro-cli-chat-<version>.vsix` (after
-  `npx vsce login SepiaGroup`), or upload it in the Marketplace portal.
-- `read -s OVSX_PAT && npx ovsx publish kiro-cli-chat-<version>.vsix -p
-  "$OVSX_PAT"`, with an Open VSX access token from an owner of the namespace.
+Only if the workflow can't be used. Publish the `.vsix` built at the tagged
+commit with `git status` clean:
+`read -s OVSX_PAT && npx ovsx publish kiro-cli-chat-<version>.vsix -p
+"$OVSX_PAT"`, with an Open VSX access token from an owner of the namespace.
 
 Keep tokens out of the repo and out of shell history.
 

@@ -1,9 +1,8 @@
-# Publishes a release to the VS Code Marketplace and Open VSX from one .vsix
-# built at the release tag, and attaches that same file to the GitHub release.
-# Open VSX uses trusted publishing (OIDC, no token): its registration names
-# this file, publish.yml, and the "publish" environment, so don't rename
-# either. The Marketplace has no trusted publishing yet and uses the VSCE_PAT
-# secret of the "publish" environment.
+# Publishes a release to Open VSX from one .vsix built at the release tag, and
+# attaches that same file to the GitHub release, where the maintainer takes it
+# to upload to the VS Code Marketplace by hand. Open VSX uses trusted
+# publishing (OIDC, no token): its registration names this file, publish.yml,
+# and the "publish" environment, so don't rename either.
 name: Publish
 
 on:
@@ -95,34 +94,11 @@ jobs:
         env:
           VSIX: ${{ needs.build.outputs.vsix }}
 
-  marketplace:
-    needs: build
-    runs-on: ubuntu-latest
-    environment: publish
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: vsix
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Check the token is set
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ -z "$VSCE_PAT" ]; then
-            echo "::error::The publish environment has no VSCE_PAT secret."
-            exit 1
-          fi
-      - run: npx --yes @vscode/vsce@4.1.0 publish --packagePath "$VSIX" --skip-duplicate
-        env:
-          VSIX: ${{ needs.build.outputs.vsix }}
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-
-  # Replaces the release's .vsix with the one both registries got. Runs only
-  # when both published, and does nothing if the tag has no GitHub release.
+  # Replaces the release's .vsix with the one Open VSX got, so the Marketplace
+  # upload uses the same file. Runs only after Open VSX published, and does
+  # nothing if the tag has no GitHub release.
   attach:
-    needs: [build, open-vsx, marketplace]
+    needs: [build, open-vsx]
     runs-on: ubuntu-latest
     permissions:
       contents: write
