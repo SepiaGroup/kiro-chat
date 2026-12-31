@@ -2,8 +2,9 @@
 // time, line-numbered diff and output. Browser context.
 
 import { formatElapsed } from "../format";
+import { START_CUT } from "../remote/remoteSnapshot";
 import { diffLines } from "./lineDiff";
-import { div, isAtBottom, messagesEl, scrollToBottom } from "./ui";
+import { div, isAtBottom, messagesEl, scrollToBottom, scrollToEnd } from "./ui";
 
 export interface ChatEventLike {
   kind: string;
@@ -156,7 +157,7 @@ export function updateToolCard(ev: ChatEventLike): void {
     const followOutput = pre.textContent === "" || isAtBottom(pre);
     pre.textContent = lastPart(output, 4000);
     if (followOutput) {
-      pre.scrollTop = pre.scrollHeight;
+      scrollToEnd(pre);
     }
   }
   if (ev.status) {
@@ -169,5 +170,5 @@ export function updateToolCard(ev: ChatEventLike): void {
 
 /** The end of a long output: that is where a command says how it went. */
 function lastPart(s: string, n: number): string {
-  return s.length > n ? "…(start cut)\n" + s.slice(-n) : s;
+  return s.length > n ? START_CUT + s.slice(-n) : s;
 }
