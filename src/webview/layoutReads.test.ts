@@ -8,18 +8,21 @@ import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
 const dir = join(__dirname, "..", "..", "src", "webview");
-const READS = /\b(scrollHeight|offsetHeight|clientHeight|offsetTop|getBoundingClientRect|getComputedStyle)\b/;
+const READS = /\b(scrollHeight|scrollTop|offsetHeight|clientHeight|offsetTop|getBoundingClientRect|getComputedStyle)\b/;
 
 /** Lines allowed to read layout, by file: each is a substring of the line. */
 const ALLOWED: Record<string, string[]> = {
   "ui.ts": [
     "return el.scrollHeight - el.scrollTop - el.clientHeight < 40;", // measureAtBottom: scroll events only
     "e.scrollTop = e.scrollHeight;", // the once-per-frame scroll
+    "measureAtBottom(el), el.scrollTop, lastTop);", // scroll events only
+    "lastTop = el.scrollTop;",
     "const border = inputEl.offsetHeight - inputEl.clientHeight;", // autoGrow: the input box
     "inputEl.style.height = Math.min(inputEl.scrollHeight + border, 200)",
   ],
   "remoteShim.ts": [
     "l.scrollHeight - l.scrollTop - l.clientHeight < 40, l.scrollTop, listTop", // scroll events only
+    "listTop = l.scrollTop;",
     "const before = atBottom ? 0 : list.scrollHeight;", // only when trimming
     "list.scrollTop -= before - list.scrollHeight;",
   ],
