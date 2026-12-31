@@ -29,7 +29,7 @@ test("the webview reads layout only in scroll events, the frame, a trim and the 
   const found: string[] = [];
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
     readFileSync(join(dir, file), "utf8")
-      .split("\n")
+      .split(/\r?\n/) // Windows checkouts have CRLF; a "\r" left on the line kept comments from being stripped
       .forEach((line, i) => {
         const code = line.replace(/\/\/.*$/, "");
         if (READS.test(code) && !(ALLOWED[file] ?? []).some((ok) => code.includes(ok))) {
