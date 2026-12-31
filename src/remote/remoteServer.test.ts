@@ -396,8 +396,11 @@ test("a long chat streams only its end, and long tool output is cut", async () =
     const s = await openStream(rig.port, "/api/chats/c1/events", { Cookie: cookie });
     await until("the snapshot", () => s.events.some((e) => e.event === "sync"));
     const data = s.events.filter((e) => e.event === undefined).map((e) => JSON.parse(e.data));
-    assert.deepEqual(data.slice(0, 2), [{ type: "notice", text: EARLIER_NOTE }, { type: "userMessage", text: "new" }]);
-    assert.equal(data.length, 3);
+    // The newest prompt is at the very end, so the page starts in the reply before it rather than drop most of the budget.
+    assert.deepEqual(data[0], { type: "notice", text: EARLIER_NOTE });
+    assert.deepEqual(data[data.length - 2], { type: "userMessage", text: "new" });
+    assert.ok(data.length > 1000 && data.length < 2200, String(data.length));
+    assert.ok(!data.some((m) => m.text === "old"));
 
     rig.chats[0].emit({ type: "event", event: { kind: "toolUpdate", toolCallId: "t", status: "completed", output: "y".repeat(100_000) } });
     await until("the update", () => s.events.length > data.length + 1);
